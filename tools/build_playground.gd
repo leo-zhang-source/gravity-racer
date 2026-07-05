@@ -1,0 +1,207 @@
+extends SceneTree
+## 一次性工具:生成手感验证游乐场 scenes/playground.tscn(《Demo计划》§1 的全部几何)
+## 用法: <Godot可执行文件> --headless --path . -s tools/build_playground.gd
+## ⚠️ 会整体覆盖 playground.tscn——若已在编辑器里手改过几何,先备份再跑。
+## 生成后几何归设计侧:直接在 Godot 编辑器里改 CSG 节点即可,不必再跑本脚本。
+
+const OUT := "res://scenes/playground.tscn"
+
+func _initialize() -> void:
+	var root := Node3D.new()
+	root.name = "Playground"
+
+	_add_environment(root)
+	_add_geometry(root)
+	_add_ball(root)
+	_add_camera(root)
+	_add_wrap(root)
+	_add_hud(root)
+
+	_set_owner_recursive(root, root)
+	var packed := PackedScene.new()
+	if packed.pack(root) != OK:
+		push_error("PackedScene.pack 失败")
+		quit(1)
+		return
+	DirAccess.make_dir_recursive_absolute("res://scenes")
+	var err := ResourceSaver.save(packed, OUT)
+	print("生成 %s -> %s" % [OUT, error_string(err)])
+	quit(0 if err == OK else 1)
+
+# ―――― 场地几何 ――――
+# 布局(俯视,y=0 为主地面顶面):
+#   FloorWest x[-24,4] / FloorEast x[14,24],中间 x(4,14) 是 10m 宽贯通沟壑(循环电梯)
+#   WallA:北边 x[-24,-4] 高 10m,底部 R1.5 过渡弧(急弯上墙)
+#   WallB:东边 z[-16,-2] 高 10m,底部 R3.0 过渡弧(缓弯上墙,对比手感)
+#   StepDeck:东地面上 2m 高小台,南面 R0.75 小弧上台,驶下即"台阶跌落"
+#   四周其余边缘全开放(掉落回环入口)
+func _add_geometry(root: Node3D) -> void:
+	var geo := Node3D.new()
+	geo.name = "Geometry"
+	root.add_child(geo)
+
+	_box(geo, "FloorWest", Vector3(28, 2, 34), Vector3(-10, -1, 1), Color(0.72, 0.72, 0.70))
+	_box(geo, "FloorEast", Vector3(10, 2, 34), Vector3(19, -1, 1), Color(0.68, 0.66, 0.60))
+	_box(geo, "WallA", Vector3(20, 10, 2), Vector3(-14, 5, 17), Color(0.55, 0.62, 0.78))
+	_box(geo, "WallB", Vector3(2, 10, 14), Vector3(23, 5, -9), Color(0.52, 0.72, 0.70))
+	_box(geo, "StepDeck", Vector3(8, 2, 8), Vector3(19, 1, 10), Color(0.60, 0.74, 0.55))
+
+	var orange := Color(0.85, 0.60, 0.35)
+	# 过渡弧本地约定:+X=离墙方向,+Y=上,沿 +Z 挤出;Z 轴 = X×Y 保证右手系
+	_fillet(geo, "FilletA", 1.5, 20.0, Vector3(0, 0, -1), Vector3(-24, 0, 16), orange)
+	_fillet(geo, "FilletB", 3.0, 14.0, Vector3(-1, 0, 0), Vector3(22, 0, -2), orange)
+	_fillet(geo, "FilletStep", 0.75, 8.0, Vector3(0, 0, -1), Vector3(15, 0, 6), orange)
+
+func _box(parent: Node3D, name: String, size: Vector3, pos: Vector3, color: Color) -> void:
+	var b := CSGBox3D.new()
+	b.name = name
+	b.size = size
+	b.position = pos
+	b.use_collision = true
+	b.collision_layer = 1
+	b.material = _mat(color)
+	parent.add_child(b)
+
+func _fillet(parent: Node3D, name: String, radius: float, depth: float,
+		x_axis: Vector3, origin: Vector3, color: Color) -> void:
+	var f := CSGPolygon3D.new()
+	f.name = name
+	f.set_script(load("res://scripts/fillet_arc.gd"))
+	f.set("radius", radius)
+	f.set("segments", 24)
+	f.depth = depth
+	f.use_collision = true
+	f.collision_layer = 1
+	f.material = _mat(color)
+	var y := Vector3.UP
+	f.transform = Transform3D(Basis(x_axis, y, x_axis.cross(y)), origin)
+	parent.add_child(f)
+
+# ―――― 球 ――――
+func _add_ball(root: Node3D) -> void:
+	var ball := RigidBody3D.new()
+	ball.name = "Ball"
+	ball.set_script(load("res://scripts/ball.gd"))
+	ball.position = Vector3(-14, 1, -8)      # 出生:西地面,面朝墙A(22m 助跑)
+	ball.set("heading", Vector3(0, 0, 1))
+	ball.mass = 1.0
+	ball.gravity_scale = 0.0                 # 世界重力归零,重力完全由脚本施加
+	ball.collision_layer = 2
+	ball.collision_mask = 1
+	ball.contact_monitor = true              # 接触法线 = 重力来源,必须开
+	ball.max_contacts_reported = 8
+	ball.can_sleep = false                   # 睡眠会停掉 _integrate_forces,禁
+	ball.continuous_cd = true
+	var pm := PhysicsMaterial.new()
+	pm.friction = 0.25   # 低摩擦:驱动/刹车/抓地全是显式力,摩擦只管滚动视觉;
+	pm.bounce = 0.0      # 高了会在过弧的大法向力下狠拖切向速度
+	ball.physics_material_override = pm
+
+	var cs := CollisionShape3D.new()
+	cs.name = "CollisionShape3D"
+	var sph := SphereShape3D.new()
+	sph.radius = 0.5
+	cs.shape = sph
+	ball.add_child(cs)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "Mesh"
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	mi.mesh = sm
+	mi.material_override = _mat(Color(0.82, 0.25, 0.22))
+	ball.add_child(mi)
+
+	# 三个白点嵌在球面上:让滚动肉眼可见
+	var dot_mesh := SphereMesh.new()
+	dot_mesh.radius = 0.12
+	dot_mesh.height = 0.24
+	var dot_mat := _mat(Color(0.95, 0.95, 0.92))
+	var dot_pos := [Vector3(0.44, 0, 0), Vector3(0, 0.44, 0), Vector3(0, 0, 0.44)]
+	for i in 3:
+		var d := MeshInstance3D.new()
+		d.name = "Dot%d" % i
+		d.mesh = dot_mesh
+		d.material_override = dot_mat
+		d.position = dot_pos[i]
+		ball.add_child(d)
+
+	root.add_child(ball)
+
+# ―――― 相机 / 回环 / HUD / 环境 ――――
+func _add_camera(root: Node3D) -> void:
+	var rig := Node3D.new()
+	rig.name = "CameraRig"
+	rig.set_script(load("res://scripts/camera_rig.gd"))
+	rig.set("ball_path", NodePath("../Ball"))
+	rig.position = Vector3(-14, 1, -8)
+	var cam := Camera3D.new()
+	cam.name = "Camera3D"
+	cam.current = true
+	cam.far = 300.0
+	rig.add_child(cam)
+	root.add_child(rig)
+
+func _add_wrap(root: Node3D) -> void:
+	var wrap := Node3D.new()
+	wrap.name = "WorldWrap"
+	wrap.set_script(load("res://scripts/world_wrap.gd"))
+	wrap.set("geometry_path", NodePath("../Geometry"))
+	wrap.set("ball_path", NodePath("../Ball"))
+	root.add_child(wrap)
+
+func _add_hud(root: Node3D) -> void:
+	var hud := CanvasLayer.new()
+	hud.name = "HUD"
+	hud.set_script(load("res://scripts/hud.gd"))
+	hud.set("ball_path", NodePath("../Ball"))
+	var label := Label.new()
+	label.name = "Label"
+	label.position = Vector2(14, 10)
+	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_color_override("font_color", Color(1, 1, 1))
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.65))
+	label.add_theme_constant_override("shadow_offset_x", 2)
+	label.add_theme_constant_override("shadow_offset_y", 2)
+	hud.add_child(label)
+	root.add_child(hud)
+
+func _add_environment(root: Node3D) -> void:
+	var we := WorldEnvironment.new()
+	we.name = "WorldEnvironment"
+	var env := Environment.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.33, 0.44, 0.58)
+	sky_mat.sky_horizon_color = Color(0.61, 0.65, 0.70)
+	sky_mat.ground_bottom_color = Color(0.36, 0.38, 0.42)   # 别太黑:底面行驶要能看清
+	sky_mat.ground_horizon_color = Color(0.61, 0.65, 0.70)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.5   # 提亮环境光:墙面/底面(背光面)可读性
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true                  # 雾:副本"轻微雾化",近处永远最清晰
+	env.fog_light_color = Color(0.60, 0.64, 0.69)
+	env.fog_density = 0.008
+	we.environment = env
+	root.add_child(we)
+
+	var light := DirectionalLight3D.new()
+	light.name = "Sun"
+	light.rotation_degrees = Vector3(-48, -32, 0)
+	light.shadow_enabled = true
+	root.add_child(light)
+
+func _mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.9
+	return m
+
+func _set_owner_recursive(node: Node, root: Node) -> void:
+	for child in node.get_children():
+		child.owner = root
+		_set_owner_recursive(child, root)

@@ -1,0 +1,27 @@
+extends CanvasLayer
+## 调试 HUD:速度、当前重力方向、离面计时(坠落计时器)、上次坠落时长、回环次数。
+## 对应《Demo计划》W5"坠落计时器(屏幕显示离面秒数)"与 §5 测试流程的记录项。
+
+@export var ball_path: NodePath
+
+@onready var _label: Label = $Label
+var _ball   # 球节点(动态类型)
+
+func _ready() -> void:
+	_ball = get_node_or_null(ball_path)
+
+func _process(_dt: float) -> void:
+	if _ball == null:
+		return
+	var state: String = "地面" if _ball.grounded else "离面 %.1f s" % _ball.airborne_time
+	_label.text = "\n".join([
+		"速度  %5.1f m/s" % _ball.speed,
+		"重力  %s   %s" % [_axis_name(_ball.gravity_dir), state],
+		"上次坠落 %.1f s    回环 ×%d" % [_ball.last_fall_time, _ball.wrap_count],
+		"",
+		"W/S 油门·刹车倒车   A/D 转向   R 复位",
+	])
+
+static func _axis_name(d: Vector3) -> String:
+	var ax := d.abs().max_axis_index()
+	return ("+" if d[ax] > 0.0 else "-") + ["X", "Y", "Z"][ax]
