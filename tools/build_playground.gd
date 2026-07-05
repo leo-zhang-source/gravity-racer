@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_add_camera(root)
 	_add_wrap(root)
 	_add_hud(root)
+	_add_debug_viz(root)
 
 	_set_owner_recursive(root, root)
 	var packed := PackedScene.new()
@@ -47,7 +48,9 @@ func _add_geometry(root: Node3D) -> void:
 	_box(geo, "StepDeck", Vector3(8, 2, 8), Vector3(19, 1, 10), Color(0.60, 0.74, 0.55))
 
 	var orange := Color(0.85, 0.60, 0.35)
-	# 过渡弧本地约定:+X=离墙方向,+Y=上,沿 +Z 挤出;Z 轴 = X×Y 保证右手系
+	# 过渡弧本地约定:+X=离墙方向,+Y=上;⚠️ CSGPolygon3D MODE_DEPTH 沿本地 −Z 挤出
+	# (Godot 4.6 实测,烘焙顶点 z∈[−depth,0]),origin 参数给"跨度起点",_fillet 内
+	# 会沿 +Z 轴平移 depth 补偿。预期跨度:A x∈[-24,-4]、B z∈[-16,-2]、Step x∈[15,23]
 	_fillet(geo, "FilletA", 1.5, 20.0, Vector3(0, 0, -1), Vector3(-24, 0, 16), orange)
 	_fillet(geo, "FilletB", 3.0, 14.0, Vector3(-1, 0, 0), Vector3(22, 0, -2), orange)
 	_fillet(geo, "FilletStep", 0.75, 8.0, Vector3(0, 0, -1), Vector3(15, 0, 6), orange)
@@ -74,7 +77,9 @@ func _fillet(parent: Node3D, name: String, radius: float, depth: float,
 	f.collision_layer = 1
 	f.material = _mat(color)
 	var y := Vector3.UP
-	f.transform = Transform3D(Basis(x_axis, y, x_axis.cross(y)), origin)
+	var z_axis := x_axis.cross(y)
+	# MODE_DEPTH 沿本地 −Z 挤出:origin 是跨度起点,节点原点要放到跨度终点(+Z 方向)
+	f.transform = Transform3D(Basis(x_axis, y, z_axis), origin + z_axis * depth)
 	parent.add_child(f)
 
 # ―――― 球 ――――
@@ -151,6 +156,13 @@ func _add_wrap(root: Node3D) -> void:
 	wrap.set("ball_path", NodePath("../Ball"))
 	root.add_child(wrap)
 
+func _add_debug_viz(root: Node3D) -> void:
+	var viz := MeshInstance3D.new()
+	viz.name = "DebugViz"
+	viz.set_script(load("res://scripts/debug_viz.gd"))
+	viz.set("ball_path", NodePath("../Ball"))
+	root.add_child(viz)
+
 func _add_hud(root: Node3D) -> void:
 	var hud := CanvasLayer.new()
 	hud.name = "HUD"
@@ -171,20 +183,16 @@ func _add_environment(root: Node3D) -> void:
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
 	var env := Environment.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.33, 0.44, 0.58)
-	sky_mat.sky_horizon_color = Color(0.61, 0.65, 0.70)
-	sky_mat.ground_bottom_color = Color(0.36, 0.38, 0.42)   # 别太黑:底面行驶要能看清
-	sky_mat.ground_horizon_color = Color(0.61, 0.65, 0.70)
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.5   # 提亮环境光:墙面/底面(背光面)可读性
+	# 问题清单 #4:灰盒阶段天空必须完全均匀(纯色)——有渐变的天空自带方向感,
+	# 重力一转或瞬移一发生就暴露跳变。任意重力方向下天空看起来完全一样。
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.68, 0.70, 0.73)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.78, 0.79, 0.81)
+	env.ambient_light_energy = 1.2   # 提亮:墙面/底面(背光面)可读性
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.fog_enabled = true                  # 雾:副本"轻微雾化",近处永远最清晰
-	env.fog_light_color = Color(0.60, 0.64, 0.69)
+	env.fog_enabled = true           # 均匀距离雾:副本"轻微雾化",无方向性
+	env.fog_light_color = Color(0.68, 0.70, 0.73)
 	env.fog_density = 0.008
 	we.environment = env
 	root.add_child(we)

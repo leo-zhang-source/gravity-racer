@@ -10,6 +10,9 @@ var ball
 var frame_idx := 0
 
 func _initialize() -> void:
+	# 录帧用窗口化(项目默认全屏,帧太大)
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_size(Vector2i(1280, 720))
 	DirAccess.make_dir_recursive_absolute(OUT_DIR)
 	var scene: Node = (load("res://scenes/playground.tscn") as PackedScene).instantiate()
 	root.add_child(scene)

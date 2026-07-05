@@ -88,6 +88,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		n += state.get_contact_local_normal(i)
 	if n.length_squared() < 1e-6:
 		n = _ray_normal
+	# 3.1-B:凸棱一律飞出(v0.4 已删除"贴棱卷过")。判据是法线的偏转方向:
+	# 凹角/过渡弧上,法线朝行进方向的反向偏转(Δn·v<0,面迎面转来);
+	# 凸棱上,球绕棱转动,法线朝行进方向连续偏转(Δn·v>0,面在身后倒下)——
+	# 后者不得接管重力:冻结重力、判离面,球以弹道飞出。
+	# 注意不能用 n·v 判:绕棱转动时球始终"压着"扫过的法线,n·v 恒≈负。
+	var v0 := state.linear_velocity
+	if n.length_squared() > 1e-6 and _prev_grounded and v0.length() > 0.5:
+		var dn := n.normalized() - (-_prev_gravity)
+		if dn.dot(v0) > 0.01 * v0.length():
+			n = Vector3.ZERO
 	grounded = n.length_squared() > 1e-6
 	if grounded:
 		gravity_dir = -n.normalized()
@@ -172,6 +182,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		t.origin += off
 		state.transform = t
 		wrap_count += 1
+		# 瞬移帧必须重置物理插值,否则插值系统在新旧位置间补间出一帧拖影
+		# (《Demo计划》§3 穿帮点 3:瞬移隐形 = 球、相机、插值状态同帧全平移)
+		call_deferred("reset_physics_interpolation")
 		wrapped.emit(off)
 
 	if trace_enabled:

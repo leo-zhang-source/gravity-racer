@@ -8,33 +8,106 @@ extends SceneTree
 const SCENE := "res://scenes/playground.tscn"
 
 var ball
+var cam: Camera3D
 var report: Array[String] = []
 var fails := 0
+
+# 构图采样(问题清单 #1 验收):球在屏幕上的归一化位置范围 + 相机嵌入几何计数
+var frame_min := Vector2(INF, INF)
+var frame_max := Vector2(-INF, -INF)
+var frame_out := 0     # 超出中带 [0.2,0.8]×[0.15,0.85] 的采样数
+var frame_total := 0
+var cam_clip := 0      # 球→相机连线被几何隔断的采样数
+var _roam_min := Vector3(INF, INF, INF)
+var _roam_max := Vector3(-INF, -INF, -INF)
 
 func _initialize() -> void:
 	Engine.time_scale = 1.0   # 保持 1:1——time_scale>1 时观测到力被放大(≈×1.4),不可用于验证
 	var scene: Node = (load(SCENE) as PackedScene).instantiate()
 	root.add_child(scene)
 	ball = scene.get_node("Ball")
+	cam = scene.get_node("CameraRig/Camera3D")
 	ball.autopilot = true
 	_run()
 
 func _run() -> void:
 	await _steps(30)
 	_check("回环单元已注入球", ball.wrap_half.x != INF)
+	if ball.wrap_half.x != INF:
+		_measure("世界单元 = %s(场地约 48×12×34)" % str((ball.wrap_half * 2.0).snappedf(0.1)))
+		_check("世界单元覆盖全场(#2:X>48 Y>12 Z>34)",
+			ball.wrap_half.x > 24.0 and ball.wrap_half.y > 6.0 and ball.wrap_half.z > 17.0)
 
 	await _phase_flat()
+	await _phase_roam()
 	await _phase_flip_wall_a()
 	await _phase_flip_wall_b()
 	await _phase_gully()
 	await _phase_south_edge()
 	await _phase_step()
+	await _phase_wall_park()
+
+	# 构图验收汇总(#1)
+	_check("构图:采样系统正常工作(样本 >200,防传感器静默失效假绿)", frame_total > 200)
+	if frame_total > 0:
+		_measure("构图:球屏幕位置范围 x[%.2f,%.2f] y[%.2f,%.2f],采样 %d,出带 %d,视线隔断 %d"
+			% [frame_min.x, frame_max.x, frame_min.y, frame_max.y, frame_total, frame_out, cam_clip])
+		_check("构图:球位置出带率 <5%(#1 验收)", frame_out < frame_total * 0.05)
+		_check("构图:球→相机视线从不被几何隔断(#1 验收)", cam_clip == 0)
 
 	print("\n===== 无头冒烟测试结果 =====")
 	for line in report:
 		print(line)
 	print("失败 %d 项" % fails)
 	quit(1 if fails > 0 else 0)
+
+## 采一次构图样本:球的屏幕归一化位置 + 相机是否嵌进碰撞几何
+func _sample_framing() -> void:
+	var vs := Vector2(root.size)
+	if vs.x < 1.0 or cam == null:
+		return
+	var n := cam.unproject_position(ball.global_position) / vs
+	frame_total += 1
+	frame_min = frame_min.min(n)
+	frame_max = frame_max.max(n)
+	if n.x < 0.2 or n.x > 0.8 or n.y < 0.15 or n.y > 0.85:
+		frame_out += 1
+	# 穿帮检测:球→相机连线被几何隔断(=相机在墙后/嵌在几何里)即穿帮。
+	# ⚠️ 不能用以相机为中心的 intersect_shape:CSG 碰撞体是空心背面剔除网格,
+	# 探针完全嵌进几何内部时反而 0 命中(评审实测),射线跨面才可靠。
+	var q := PhysicsRayQueryParameters3D.create(
+		ball.global_position, cam.global_position, 1, [ball.get_rid()])
+	if cam.get_world_3d().direct_space_state.intersect_ray(q):
+		cam_clip += 1
+
+# ―― 场景 1b:绕圈 20 秒(#2 验收:正常行驶回环计数不变) ――
+func _phase_roam() -> void:
+	await _place(Vector3(-12, 1, -2), Vector3(1, 0, 0))
+	var w0: int = ball.wrap_count
+	ball.auto_throttle = 0.6   # 圆半径≈5m,圈住在西地面中部,离沟壑/边缘都 ≥4m
+	ball.auto_steer = 1.0
+	var ground_ok := 0
+	var total := 0
+	var t0 := Engine.get_physics_frames()
+	while _since(t0) < 20.0:
+		await physics_frame
+		total += 1
+		if ball.grounded:
+			ground_ok += 1
+		_roam_min = _roam_min.min(ball.global_position)
+		_roam_max = _roam_max.max(ball.global_position)
+		if total % 5 == 0:
+			_sample_framing()
+	ball.auto_steer = 0.0
+	ball.auto_throttle = 0.0
+	_measure("绕圈 20s:贴地率 %.0f%%,回环 +%d,轨迹范围 x%.1f z%.1f m"
+		% [100.0 * ground_ok / total, ball.wrap_count - w0,
+		_roam_max.x - _roam_min.x, _roam_max.z - _roam_min.z])
+	_check("绕圈:回环计数不变(#2 验收)", ball.wrap_count == w0)
+	_check("绕圈:全程贴地 ≥95%", ground_ok >= int(total * 0.95))
+	_check("绕圈:确实在移动绕圈(轨迹范围 ≥6m,防原地不动假绿)",
+		_roam_max.x - _roam_min.x > 6.0 and _roam_max.z - _roam_min.z > 6.0)
+	_check("绕圈:wrap_center 在场地中心附近", ball.wrap_center.distance_to(Vector3(0, 4, 1)) < 2.0)
 
 # ―― 场景 1:平地加速 ――
 func _phase_flat() -> void:
@@ -51,7 +124,9 @@ func _phase_flat() -> void:
 	_check("平地:全程贴地且重力向下", ok_ground and ball.gravity_dir.dot(Vector3.DOWN) > 0.99)
 	ball.auto_throttle = 0.0
 
-## 通用翻面测量:全油门驶向弧墙,直至重力≈new_gravity 且贴面;返回 [ok, 保持率, 弧前, 弧后]
+## 通用翻面测量:全油门驶向弧墙,直至重力≈new_gravity 且贴面。
+## 返回 [ok, 保持率, 弧前, 弧后, 中间帧数]——中间帧数是"重力连续旋转"的
+## 直接证据(#5 验收):真过弧应有 ≥3 帧处于新旧朝向之间;直角硬切只有 0-1 帧。
 func _flip_run(start: Vector3, head: Vector3, new_gravity: Vector3, timeout: float) -> Array:
 	await _place(start, head)
 	ball.trace.clear()
@@ -59,17 +134,23 @@ func _flip_run(start: Vector3, head: Vector3, new_gravity: Vector3, timeout: flo
 	ball.auto_throttle = 1.0
 	var v_before := 0.0
 	var flipped := false
+	var mid_frames := 0
 	var t0 := Engine.get_physics_frames()
 	while _since(t0) < timeout:
 		await physics_frame
-		if ball.gravity_dir.dot(Vector3.DOWN) > 0.99:
+		_sample_framing()
+		var d_down: float = ball.gravity_dir.dot(Vector3.DOWN)
+		var d_new: float = ball.gravity_dir.dot(new_gravity)
+		if d_down > 0.99:
 			v_before = maxf(v_before, ball.speed)   # 地面段:记撞弧前峰值速度
-		if ball.gravity_dir.dot(new_gravity) > 0.995 and ball.grounded:
+		elif d_down < 0.98 and d_new < 0.98:
+			mid_frames += 1   # 处于两朝向之间=正在过弧(0.98:别把过渡头尾帧排除掉)
+		if d_new > 0.995 and ball.grounded:
 			flipped = true   # 0.995:重力已完全转到新面,而非弧中途
 			break
 	ball.trace_enabled = false
 	var retention: float = ball.speed / maxf(v_before, 0.01) if flipped else 0.0
-	return [flipped, retention, v_before, ball.speed]
+	return [flipped, retention, v_before, ball.speed, mid_frames]
 
 ## 翻面失败或保持率过低时,把球的逐步遥测倒出来(只保留重力变化前后的窗口)
 func _dump_trace(tag: String) -> void:
@@ -91,9 +172,10 @@ func _phase_flip_wall_a() -> void:
 	var r: Array = await _flip_run(Vector3(-14, 1, -6), Vector3(0, 0, 1), Vector3(0, 0, 1), 4.0)
 	_check("翻面R1.5:撞内折角后重力转为 +Z(墙即地面)", r[0])
 	if r[0]:
-		_measure("翻面R1.5 速度保持率 %.0f%%(弧前 %.1f → 上墙 %.1f m/s)" % [r[1] * 100.0, r[2], r[3]])
+		_measure("翻面R1.5 速度保持率 %.0f%%(弧前 %.1f → 上墙 %.1f m/s),过弧中间帧 %d" % [r[1] * 100.0, r[2], r[3], r[4]])
 		_check("翻面R1.5:速度保持 ≥60%", r[1] >= 0.6)
-	if not r[0] or r[1] < 0.6:
+		_check("翻面R1.5:重力连续旋转(中间帧≥3,直角硬切=0~1)", r[4] >= 3)
+	if not r[0] or r[1] < 0.6 or r[4] < 3:
 		_dump_trace("R1.5")
 
 	# 继续爬到墙顶,从凸棱真正飞出(离面 >0.2s,排除弧-墙交界的微腾空)
@@ -114,9 +196,10 @@ func _phase_flip_wall_b() -> void:
 	var r: Array = await _flip_run(Vector3(14.6, 1, -9), Vector3(1, 0, 0), Vector3(1, 0, 0), 4.0)
 	_check("翻面R3.0:撞墙B后重力转为 +X", r[0])
 	if r[0]:
-		_measure("翻面R3.0 速度保持率 %.0f%%(弧前 %.1f → 上墙 %.1f m/s)" % [r[1] * 100.0, r[2], r[3]])
+		_measure("翻面R3.0 速度保持率 %.0f%%(弧前 %.1f → 上墙 %.1f m/s),过弧中间帧 %d" % [r[1] * 100.0, r[2], r[3], r[4]])
 		_check("翻面R3.0:速度保持 ≥60%", r[1] >= 0.6)
-	if not r[0] or r[1] < 0.6:
+		_check("翻面R3.0:重力连续旋转(中间帧≥3;缓弧应多于急弧)", r[4] >= 3)
+	if not r[0] or r[1] < 0.6 or r[4] < 3:
 		_dump_trace("R3.0")
 	ball.auto_throttle = 0.0
 
@@ -160,9 +243,11 @@ func _phase_south_edge() -> void:
 		% [back, ball.wrap_count - w0, str(ball.global_position.snappedf(0.1)),
 		str(ball.gravity_dir.snappedf(0.01))])
 	_check("侧缘:15s 内回到可行驶面", back >= 0.0)
+	_check("侧缘:确实发生了回环瞬移(防重力抖动误报驶出)", ball.wrap_count - w0 >= 1)
 
-# ―― 场景 5:小弧(R0.75)全油门上 2m 台阶 ――
+# ―― 场景 5:小弧(R0.75)上台立面 + 台阶跌落(原语表:小落差凸棱,下方即有面) ――
 func _phase_step() -> void:
+	# 5a 上台:全油门撞小弧(半油门在 45° 处切向重力分量 > 驱动力,会挂在弧上)
 	await _place(Vector3(19, 1, -2), Vector3(0, 0, 1))
 	ball.auto_throttle = 1.0
 	var flipped := false
@@ -175,9 +260,41 @@ func _phase_step() -> void:
 	_check("台阶:小弧翻上台阶立面", flipped)
 	ball.auto_throttle = 0.0
 	var back := await _wait_grounded(15.0)
-	_measure("台阶:越台后 %.1fs 稳定,最终落点 %s,重力 %s"
+	_measure("台阶上台:%.1fs 后稳定,落点 %s,重力 %s"
 		% [back, str(ball.global_position.snappedf(0.1)), str(ball.gravity_dir.snappedf(0.01))])
-	_check("台阶:15s 内回到可行驶面", back >= 0.0)
+	_check("台阶上台:15s 内回到可行驶面", back >= 0.0)
+
+	# 5b 跌落:从台面缓速驶下北沿,2m 小落差,应落在正下方地面条带(z∈[16,18]),
+	# 不经过回环——这才是原语表"低风险飞出教学"的本义(快速冲下会飞过条带走回环,合法但非本测)
+	await _place(Vector3(19, 2.6, 12.5), Vector3(0, 0, 1))
+	var w1: int = ball.wrap_count
+	ball.auto_throttle = 0.25
+	var fell := false
+	t0 = Engine.get_physics_frames()
+	while _since(t0) < 3.0:
+		await physics_frame
+		if not ball.grounded and ball.airborne_time > 0.1:
+			fell = true
+			break
+	_check("台阶跌落:驶下台沿后离面(低风险飞出)", fell)
+	ball.auto_throttle = 0.0
+	back = await _wait_grounded(10.0)
+	_measure("台阶跌落:%.1fs 落回,坠落 %.2fs,落点 %s,重力 %s" % [back, ball.last_fall_time,
+		str(ball.global_position.snappedf(0.1)), str(ball.gravity_dir.snappedf(0.01))])
+	_check("台阶跌落:落在正下方地面、重力向下、未经回环(下方即有面)",
+		back >= 0.0 and ball.gravity_dir.dot(Vector3.DOWN) > 0.99
+		and ball.global_position.y < 1.5 and ball.wrap_count == w1)
+
+# ―― 场景 6:贴墙脚停车、吊臂指向墙(评审复现场景:曾把相机压进墙里) ――
+func _phase_wall_park() -> void:
+	await _place(Vector3(-14, 1, 13.8), Vector3(0, 0, -1))   # 背对墙A,吊臂朝墙/弧
+	var t0 := Engine.get_physics_frames()
+	while _since(t0) < 2.0:
+		await physics_frame
+		_sample_framing()
+	_measure("贴墙停车:相机位 %s(墙A占 z[16,18],弧面起于 z≈14.5)"
+		% str(cam.global_position.snappedf(0.1)))
+	_check("贴墙停车:相机未越过墙面(z<16)", cam.global_position.z < 16.0)
 
 # ―― 工具 ――
 func _since(t0: int) -> float:
@@ -200,11 +317,15 @@ func _place(pos: Vector3, head: Vector3) -> void:
 	ball.airborne_time = 0.0
 	await _steps(25)
 
-## 等待回到面上,返回耗时;超时返回 -1
+## 等待回到面上,返回耗时;超时返回 -1(期间持续采构图样本)
 func _wait_grounded(timeout: float) -> float:
 	var t0 := Engine.get_physics_frames()
+	var i := 0
 	while _since(t0) < timeout:
 		await physics_frame
+		i += 1
+		if i % 3 == 0:
+			_sample_framing()
 		if ball.grounded:
 			return _since(t0)
 	return -1.0

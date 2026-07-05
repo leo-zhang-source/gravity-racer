@@ -1,7 +1,8 @@
 @tool
 extends CSGPolygon3D
 ## 凹角过渡弧(四分之一圆角)——"撞墙=拐弯上墙"的几何载体。
-## 本地坐标约定:+X = 离墙方向(沿地面),+Y = 上,沿 +Z 挤出 depth 米。
+## 本地坐标约定:+X = 离墙方向(沿地面),+Y = 上。
+## ⚠️ CSGPolygon3D MODE_DEPTH 沿本地 −Z 挤出 depth 米(烘焙顶点 z∈[−depth,0])。
 ## radius 就是《设计计划书》附录 #2 的过渡弧半径,直接在 Inspector 上调、立即重建。
 
 @export var radius := 1.5:

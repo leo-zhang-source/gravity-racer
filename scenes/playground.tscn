@@ -1,28 +1,21 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://scripts/fillet_arc.gd" id="1_mm0a5"]
-[ext_resource type="Script" path="res://scripts/ball.gd" id="2_o6wi6"]
-[ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_emj6c"]
-[ext_resource type="Script" path="res://scripts/world_wrap.gd" id="4_mrac1"]
-[ext_resource type="Script" path="res://scripts/hud.gd" id="5_2q4k0"]
-
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_x1amm"]
-sky_top_color = Color(0.33, 0.44, 0.58, 1)
-sky_horizon_color = Color(0.61, 0.65, 0.7, 1)
-ground_bottom_color = Color(0.36, 0.38, 0.42, 1)
-ground_horizon_color = Color(0.61, 0.65, 0.7, 1)
-
-[sub_resource type="Sky" id="Sky_2bfhc"]
-sky_material = SubResource("ProceduralSkyMaterial_x1amm")
+[ext_resource type="Script" path="res://scripts/fillet_arc.gd" id="1_o6wi6"]
+[ext_resource type="Script" path="res://scripts/ball.gd" id="2_emj6c"]
+[ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_mrac1"]
+[ext_resource type="Script" path="res://scripts/world_wrap.gd" id="4_2q4k0"]
+[ext_resource type="Script" path="res://scripts/hud.gd" id="5_x1amm"]
+[ext_resource type="Script" path="res://scripts/debug_viz.gd" id="6_2bfhc"]
 
 [sub_resource type="Environment" id="Environment_osidk"]
-background_mode = 2
-sky = SubResource("Sky_2bfhc")
-ambient_light_source = 3
-ambient_light_energy = 1.5
+background_mode = 1
+background_color = Color(0.68, 0.7, 0.73, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.78, 0.79, 0.81, 1)
+ambient_light_energy = 1.2
 tonemap_mode = 2
 fog_enabled = true
-fog_light_color = Color(0.6, 0.64, 0.69, 1)
+fog_light_color = Color(0.68, 0.7, 0.73, 1)
 fog_density = 0.008
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rlvb3"]
@@ -76,74 +69,74 @@ roughness = 0.9
 radius = 0.12
 height = 0.24
 
-[node name="Playground" type="Node3D" unique_id=1849066911]
+[node name="Playground" type="Node3D" unique_id=523033162]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=128815517]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1769458322]
 environment = SubResource("Environment_osidk")
 
-[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1767121890]
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1127528246]
 transform = Transform3D(0.8480481, 0.3938068, -0.35458517, 0, 0.66913056, 0.74314487, 0.52991927, -0.63022256, 0.5674549, 0, 0, 0)
 shadow_enabled = true
 
-[node name="Geometry" type="Node3D" parent="." unique_id=694989561]
+[node name="Geometry" type="Node3D" parent="." unique_id=935644284]
 
-[node name="FloorWest" type="CSGBox3D" parent="Geometry" unique_id=47722035]
+[node name="FloorWest" type="CSGBox3D" parent="Geometry" unique_id=2142227700]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, -1, 1)
 use_collision = true
 size = Vector3(28, 2, 34)
 material = SubResource("StandardMaterial3D_rlvb3")
 
-[node name="FloorEast" type="CSGBox3D" parent="Geometry" unique_id=554283024]
+[node name="FloorEast" type="CSGBox3D" parent="Geometry" unique_id=68256930]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19, -1, 1)
 use_collision = true
 size = Vector3(10, 2, 34)
 material = SubResource("StandardMaterial3D_k63md")
 
-[node name="WallA" type="CSGBox3D" parent="Geometry" unique_id=2100117762]
+[node name="WallA" type="CSGBox3D" parent="Geometry" unique_id=2012948668]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 5, 17)
 use_collision = true
 size = Vector3(20, 10, 2)
 material = SubResource("StandardMaterial3D_fn4oh")
 
-[node name="WallB" type="CSGBox3D" parent="Geometry" unique_id=867921466]
+[node name="WallB" type="CSGBox3D" parent="Geometry" unique_id=608708587]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 23, 5, -9)
 use_collision = true
 size = Vector3(2, 10, 14)
 material = SubResource("StandardMaterial3D_j30dx")
 
-[node name="StepDeck" type="CSGBox3D" parent="Geometry" unique_id=33794391]
+[node name="StepDeck" type="CSGBox3D" parent="Geometry" unique_id=735865589]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19, 1, 10)
 use_collision = true
 size = Vector3(8, 2, 8)
 material = SubResource("StandardMaterial3D_2ilni")
 
-[node name="FilletA" type="CSGPolygon3D" parent="Geometry" unique_id=1649247028]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -24, 0, 16)
+[node name="FilletA" type="CSGPolygon3D" parent="Geometry" unique_id=1356425751]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -4, 0, 16)
 use_collision = true
 polygon = PackedVector2Array(0, 0, 1.5, 0, 1.4018953, 0.0032116151, 1.3042107, 0.012832708, 1.2073646, 0.02882208, 1.1117715, 0.051111262, 1.0178407, 0.079604805, 0.92597485, 0.1141807, 0.836567, 0.15469089, 0.75, 0.20096189, 0.66664463, 0.25279558, 0.58685786, 0.30997, 0.51098126, 0.37224028, 0.43933982, 0.43933982, 0.37224028, 0.51098126, 0.30997, 0.58685786, 0.25279558, 0.66664463, 0.20096189, 0.75, 0.15469089, 0.836567, 0.1141807, 0.92597485, 0.079604805, 1.0178407, 0.051111262, 1.1117715, 0.02882208, 1.2073646, 0.012832708, 1.3042107, 0.0032116151, 1.4018953, 0, 1.5)
 depth = 20.0
 material = SubResource("StandardMaterial3D_d3jfy")
-script = ExtResource("1_mm0a5")
+script = ExtResource("1_o6wi6")
 
-[node name="FilletB" type="CSGPolygon3D" parent="Geometry" unique_id=755003101]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 22, 0, -2)
+[node name="FilletB" type="CSGPolygon3D" parent="Geometry" unique_id=181203453]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 22, 0, -16)
 use_collision = true
 polygon = PackedVector2Array(0, 0, 3, 0, 2.8037906, 0.0064232303, 2.6084213, 0.025665415, 2.414729, 0.05764416, 2.223543, 0.102222525, 2.0356815, 0.15920961, 1.8519497, 0.2283614, 1.673134, 0.30938178, 1.5, 0.40192378, 1.3332893, 0.50559115, 1.1737157, 0.61994, 1.0219625, 0.74448055, 0.87867963, 0.87867963, 0.74448055, 1.0219625, 0.61994, 1.1737157, 0.50559115, 1.3332893, 0.40192378, 1.5, 0.30938178, 1.673134, 0.2283614, 1.8519497, 0.15920961, 2.0356815, 0.102222525, 2.223543, 0.05764416, 2.414729, 0.025665415, 2.6084213, 0.0064232303, 2.8037906, 0, 3)
 depth = 14.0
 material = SubResource("StandardMaterial3D_q6c7b")
-script = ExtResource("1_mm0a5")
+script = ExtResource("1_o6wi6")
 radius = 3.0
 
-[node name="FilletStep" type="CSGPolygon3D" parent="Geometry" unique_id=1828321981]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 15, 0, 6)
+[node name="FilletStep" type="CSGPolygon3D" parent="Geometry" unique_id=2086346356]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 23, 0, 6)
 use_collision = true
 polygon = PackedVector2Array(0, 0, 0.75, 0, 0.70094764, 0.0016058076, 0.65210533, 0.006416354, 0.6036823, 0.01441104, 0.55588573, 0.025555631, 0.5089204, 0.039802402, 0.46298742, 0.05709035, 0.4182835, 0.077345446, 0.375, 0.100480944, 0.33332232, 0.12639779, 0.29342893, 0.154985, 0.25549063, 0.18612014, 0.21966991, 0.21966991, 0.18612014, 0.25549063, 0.154985, 0.29342893, 0.12639779, 0.33332232, 0.100480944, 0.375, 0.077345446, 0.4182835, 0.05709035, 0.46298742, 0.039802402, 0.5089204, 0.025555631, 0.55588573, 0.01441104, 0.6036823, 0.006416354, 0.65210533, 0.0016058076, 0.70094764, 0, 0.75)
 depth = 8.0
 material = SubResource("StandardMaterial3D_x2tju")
-script = ExtResource("1_mm0a5")
+script = ExtResource("1_o6wi6")
 radius = 0.75
 
-[node name="Ball" type="RigidBody3D" parent="." unique_id=1356780142]
+[node name="Ball" type="RigidBody3D" parent="." unique_id=1778182026]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 1, -8)
 collision_layer = 2
 physics_material_override = SubResource("PhysicsMaterial_wm6m6")
@@ -152,50 +145,50 @@ can_sleep = false
 continuous_cd = true
 contact_monitor = true
 max_contacts_reported = 8
-script = ExtResource("2_o6wi6")
+script = ExtResource("2_emj6c")
 heading = Vector3(0, 0, 1)
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Ball" unique_id=1420755010]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Ball" unique_id=1541190163]
 shape = SubResource("SphereShape3D_ocmmj")
 
-[node name="Mesh" type="MeshInstance3D" parent="Ball" unique_id=1482216463]
+[node name="Mesh" type="MeshInstance3D" parent="Ball" unique_id=131276323]
 material_override = SubResource("StandardMaterial3D_vwj6b")
 mesh = SubResource("SphereMesh_62tve")
 
-[node name="Dot0" type="MeshInstance3D" parent="Ball" unique_id=1202873700]
+[node name="Dot0" type="MeshInstance3D" parent="Ball" unique_id=1943624635]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 0, 0)
 material_override = SubResource("StandardMaterial3D_rdeg0")
 mesh = SubResource("SphereMesh_reluu")
 
-[node name="Dot1" type="MeshInstance3D" parent="Ball" unique_id=497261949]
+[node name="Dot1" type="MeshInstance3D" parent="Ball" unique_id=1188000136]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 0)
 material_override = SubResource("StandardMaterial3D_rdeg0")
 mesh = SubResource("SphereMesh_reluu")
 
-[node name="Dot2" type="MeshInstance3D" parent="Ball" unique_id=79297242]
+[node name="Dot2" type="MeshInstance3D" parent="Ball" unique_id=973169574]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.44)
 material_override = SubResource("StandardMaterial3D_rdeg0")
 mesh = SubResource("SphereMesh_reluu")
 
-[node name="CameraRig" type="Node3D" parent="." unique_id=1115965138]
+[node name="CameraRig" type="Node3D" parent="." unique_id=1655252601]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 1, -8)
-script = ExtResource("3_emj6c")
+script = ExtResource("3_mrac1")
 ball_path = NodePath("../Ball")
 
-[node name="Camera3D" type="Camera3D" parent="CameraRig" unique_id=1955616084]
+[node name="Camera3D" type="Camera3D" parent="CameraRig" unique_id=239010941]
 current = true
 far = 300.0
 
-[node name="WorldWrap" type="Node3D" parent="." unique_id=1343281272]
-script = ExtResource("4_mrac1")
+[node name="WorldWrap" type="Node3D" parent="." unique_id=1461585002]
+script = ExtResource("4_2q4k0")
 geometry_path = NodePath("../Geometry")
 ball_path = NodePath("../Ball")
 
-[node name="HUD" type="CanvasLayer" parent="." unique_id=598330556]
-script = ExtResource("5_2q4k0")
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1716442286]
+script = ExtResource("5_x1amm")
 ball_path = NodePath("../Ball")
 
-[node name="Label" type="Label" parent="HUD" unique_id=581230536]
+[node name="Label" type="Label" parent="HUD" unique_id=2020552472]
 offset_left = 14.0
 offset_top = 10.0
 offset_right = 14.0
@@ -205,3 +198,7 @@ theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.65)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
+
+[node name="DebugViz" type="MeshInstance3D" parent="." unique_id=2143516116]
+script = ExtResource("6_2bfhc")
+ball_path = NodePath("../Ball")
