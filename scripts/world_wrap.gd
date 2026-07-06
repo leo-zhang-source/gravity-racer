@@ -13,9 +13,15 @@ extends Node3D
 
 @export var geometry_path: NodePath
 @export var ball_path: NodePath
-@export var unit_margin := Vector3(0.6, 8.0, 0.6)  ## 世界单元 = 场地包围盒 + 此边距(米)
+## 水平边距(米):前后左右缝隙,越大坠落时四周世界越有"远处感"。
+## ⚠️ 一旦 >球径(1m),副本间会出现竖直贯通空柱——须配合 ball.gd 的 AFK 救援(T4)。
+@export var unit_margin := Vector3(20.0, 8.0, 18.0)
+## 目标跨单元坠落时长(秒):>0 时据此反推垂直间距(T2)。3.0–4.0 是验收带;
+## 场地内部的台阶/沟壑短掉落不受影响(它们不穿整个单元)。0=用 unit_margin.y 固定值。
+@export var target_fall_time := 3.2
 @export var copies_enabled := true                 ## 视觉副本开关
-@export_range(1, 2) var copy_layers := 1           ## 副本层数(1=六邻,2=再加一圈)
+@export_range(1, 3) var copy_layers_v := 2         ## 竖直(世界Y)副本层数:坠落纵深感(T5)
+@export_range(1, 3) var copy_layers_h := 1         ## 水平(X/Z)副本层数:环顾远景,控制节点数
 @export var copy_color := Color(0.30, 0.33, 0.40)  ## 副本统一材质色(暗于本体,配合雾)
 
 var unit_size := Vector3.ZERO
@@ -32,13 +38,35 @@ func _setup() -> void:
 	if aabb.size.x < 4.0 or aabb.size.y < 0.5 or aabb.size.z < 4.0:
 		push_error("WorldWrap:场地包围盒异常 %s——回环与副本已禁用,检查 Geometry 内容" % aabb)
 		return
-	unit_size = aabb.size + unit_margin
+	# T2:垂直单元高 = 目标坠落时长反推的坠落距离;边距 = 该高度 − 场地自身高
+	var margin_y := unit_margin.y
+	if target_fall_time > 0.0:
+		var fall_h := _fall_height(target_fall_time, ball.g_strength, ball.terminal_speed)
+		margin_y = maxf(fall_h - aabb.size.y, 2.0)
+	unit_size = aabb.size + Vector3(unit_margin.x, margin_y, unit_margin.z)
 	ball.wrap_center = aabb.get_center()
 	ball.wrap_half = unit_size * 0.5
-	print("WorldWrap:场地AABB位置=%s 尺寸=%s → 世界单元=%s"
-		% [aabb.position.snappedf(0.1), aabb.size.snappedf(0.1), unit_size.snappedf(0.1)])
+	ball.rescue_center = ball.wrap_center   # 空柱救援(T4)的漂移目标 = 场地中心
+	print("WorldWrap:场地=%s 单元=%s 跨单元坠落≈%.1fs"
+		% [aabb.size.snappedf(0.1), unit_size.snappedf(0.1),
+		_fall_time(unit_size.y, ball.g_strength, ball.terminal_speed)])
 	if copies_enabled:
 		_spawn_copies(geo)
+
+## 自由落体距离(重力 g、终速 term):加速段抛物线,到终速后匀速
+func _fall_height(t: float, g: float, term: float) -> float:
+	var t_term := term / g
+	if t <= t_term:
+		return 0.5 * g * t * t
+	return 0.5 * g * t_term * t_term + term * (t - t_term)
+
+## _fall_height 的反函数(给定坠落距离求时长,仅日志用)
+func _fall_time(h: float, g: float, term: float) -> float:
+	var t_term := term / g
+	var h_term := 0.5 * g * t_term * t_term
+	if h <= h_term:
+		return sqrt(2.0 * h / g)
+	return t_term + (h - h_term) / term
 
 ## 从 CSG 节点定义解析包围盒(确定性,不等烘焙);未知类型回退 get_aabb()
 func _merged_aabb(geo: Node3D) -> AABB:
@@ -82,9 +110,13 @@ func _spawn_copies(geo: Node3D) -> void:
 				if dx == 0 and dy == 0 and dz == 0:
 					continue
 				_spawn_copy(geo, dark, Vector3(dx, dy, dz))
-	# 更远层只铺轴向(顺长视线方向),控制节点数量
-	for layer in range(2, copy_layers + 1):
-		for ax in 3:
+	# T5:竖直(世界Y)多铺几层——坠落主要沿 Y,要能一路看到下方的世界副本;
+	# 水平层数单独控制(环顾用,不必多),避免节点数爆炸
+	for layer in range(2, copy_layers_v + 1):
+		_spawn_copy(geo, dark, Vector3(0, layer, 0))
+		_spawn_copy(geo, dark, Vector3(0, -layer, 0))
+	for layer in range(2, copy_layers_h + 1):
+		for ax in [0, 2]:
 			for s in [-1.0, 1.0]:
 				var cell := Vector3.ZERO
 				cell[ax] = s * layer

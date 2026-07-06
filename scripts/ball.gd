@@ -9,6 +9,7 @@ signal wrapped(offset: Vector3)   # 回环瞬移时发出(相机同步位移用)
 @export var g_strength := 25.0            ## 重力强度 m/s²
 @export var fall_accel_coeff := 1.0       ## 坠落加速系数(1=关;>1 离面时重力按此倍率增强)
 @export var stick_ray_factor := 1.8       ## 贴面射线长度 = 球半径 × 此系数(防过渡弧上微腾空)
+@export var max_stick_angle := 30.0       ## 贴面射线维持的最大角度°(超过=大角度跳变,不接管;防悬棱卷面)
 @export var terminal_speed := 45.0        ## 坠落速度上限(防无限加速到失控)
 
 @export_group("驱动")
@@ -20,6 +21,12 @@ signal wrapped(offset: Vector3)   # 回环瞬移时发出(相机同步位移用)
 @export var steer_speed_deg := 150.0      ## 转向角速度 °/s
 @export var grip := 6.0                   ## 横向抓地:侧滑速度衰减率 /s(越大越"扎实")
 @export var air_control := 0.85           ## 空中操控系数(相对地面,计划书已定 0.85)
+
+@export_group("空柱救援")
+## 水平间距拉大后,副本间出现竖直贯通空柱,球在柱中会无限坠落(T4)。
+## 玩家有空中操控可自救;救援只兜 AFK 的底:无输入且久坠时,向场地中心极慢漂移。
+@export var rescue_after := 7.0           ## 触发:离面超此秒数(应 >跨单元坠落时长,约 2×)
+@export var rescue_accel_frac := 0.1      ## 救援漂移加速度 = 地面驱动 accel × 此比例(极小)
 
 @export_group("初始")
 @export var heading := Vector3.FORWARD    ## 初始航向(运行时=当前航向,切于行驶面)
@@ -35,6 +42,8 @@ var speed := 0.0                  # 显示用速度(地面取切向,空中取全
 # 回环单元(WorldWrap 在 ready 后注入;INF = 该轴不回绕)
 var wrap_center := Vector3.ZERO
 var wrap_half := Vector3(INF, INF, INF)
+var rescue_center := Vector3.ZERO   # 空柱救援漂移目标(=场地中心,WorldWrap 注入)
+var rescue_active := false          # 本帧是否施加了救援力(HUD/测试可读)
 
 # 无头测试用自动驾驶(-1..1)与逐步遥测
 var autopilot := false
@@ -42,6 +51,11 @@ var auto_throttle := 0.0
 var auto_steer := 0.0
 var trace_enabled := false
 var trace: Array = []
+var diag_contacts := false        # T1 诊断:逐步记录原始接触法线+冲量(拿数据用,不改逻辑)
+
+## 凸棱判据阈值:接触法线的切向分量朝行进方向的投影 > 此值×|切向速度| ⇒ 凸棱飞出。
+## 数据(2026-07-05 _diag_edge):滚棱时该投影 0.44~0.87,平地≈0,撞墙为负——0.1 稳妥分隔。
+const CONVEX_EPS := 0.1
 
 var _radius := 0.5
 var _ray_normal := Vector3.ZERO   # _physics_process 的贴面射线结果,供 _integrate_forces 用
@@ -50,6 +64,10 @@ var _spawn_heading := Vector3.FORWARD
 var _prev_grounded := false       # 上一物理步是否贴面(过渡弧速度输运用)
 var _prev_gravity := Vector3.DOWN
 var _prev_tan_speed := 0.0        # 上一步切向速度大小
+# 凸棱判据的稳定面法线 + 历史锥检测(见面检测注释)。不随卷棱/上弧漂移是慢速判对的关键。
+var _ref_up := Vector3.UP
+var _cn_hist: Array[Vector3] = []
+var _prev_had_contact := false
 
 func _ready() -> void:
 	_register_inputs()
@@ -67,6 +85,15 @@ func reset() -> void:
 	gravity_dir = Vector3.DOWN
 	heading = _spawn_heading
 	airborne_time = 0.0
+	clear_surface_state()
+
+## 清空面检测状态——瞬移/复位后必调,否则残留的稳定基准会让落脚第一帧误判凸棱。
+## 只需清 _prev_had_contact:下一帧有接触时(见面检测)会自动重锚 _ref_up 到真实落面。
+func clear_surface_state() -> void:
+	_ref_up = Vector3.UP
+	_cn_hist.clear()
+	_prev_had_contact = false
+	_prev_grounded = false
 
 func _physics_process(_dt: float) -> void:
 	if not autopilot and Input.is_action_just_pressed("reset"):
@@ -82,25 +109,63 @@ func _physics_process(_dt: float) -> void:
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var dt := state.step
 
-	# 1) 面检测:接触法线优先("撞上的面接住你"),其次贴面射线;都没有=离面
-	var n := Vector3.ZERO
-	for i in state.get_contact_count():
-		n += state.get_contact_local_normal(i)
-	if n.length_squared() < 1e-6:
-		n = _ray_normal
-	# 3.1-B:凸棱一律飞出(v0.4 已删除"贴棱卷过")。判据是法线的偏转方向:
-	# 凹角/过渡弧上,法线朝行进方向的反向偏转(Δn·v<0,面迎面转来);
-	# 凸棱上,球绕棱转动,法线朝行进方向连续偏转(Δn·v>0,面在身后倒下)——
-	# 后者不得接管重力:冻结重力、判离面,球以弹道飞出。
-	# 注意不能用 n·v 判:绕棱转动时球始终"压着"扫过的法线,n·v 恒≈负。
+	# 1) 面检测(设计书 3.1;2026-07-05 _diag_edge 数据驱动重构):
+	# 碰撞接触法线 = "撞上/贴着的面"。凸/凹判据 = 法线切向分量(垂直当前 up)· 行进方向:
+	#   凹角/撞墙——面迎面竖起,法线朝后倒(切向·v<0)⇒ 接管换面(慢也接管,有真实接触);
+	#   凸棱——面在身后倒下,法线朝行进方向倒(切向·v>0)⇒ 不接管,冻结重力,弹道飞出(3.1-B)。
+	# 凸棱判据(设计书 3.1-B;2026-07-05 _diag_edge 数据驱动)。lean = 接触法线在
+	# "相对稳定基准 _ref_up 的水平行进方向"上的投影:
+	#   凸棱——法线朝行进方向倒(lean>0)⇒ 不接管,冻结重力,弹道飞出;
+	#   凹角/撞墙——法线迎面(lean<0)⇒ 接管换面(慢也接管);平地 lean≈0 ⇒ 贴住。
+	# 关键:_ref_up 不能从 gravity_dir 派生(卷棱时 up/heading 全被同步污染,lean 恒≈0)。
+	# _ref_up 靠"历史锥"锚定:仅当接触法线最近 8 帧停在一个 2° 锥内(真贴稳某面)才吸附;
+	# 卷棱/上弧期间法线单调漂移、超出锥→冻结在进入前的面,故任意慢速都能从倾斜第一刻判出凸。
 	var v0 := state.linear_velocity
-	if n.length_squared() > 1e-6 and _prev_grounded and v0.length() > 0.5:
-		var dn := n.normalized() - (-_prev_gravity)
-		if dn.dot(v0) > 0.01 * v0.length():
-			n = Vector3.ZERO
-	grounded = n.length_squared() > 1e-6
+	var has_contact := false
+	var cn := Vector3.ZERO
+	for i in state.get_contact_count():
+		cn += state.get_contact_local_normal(i)
+	if cn.length_squared() > 1e-6:
+		cn = cn.normalized()
+		has_contact = true
+	if diag_contacts:
+		var fwd_d := v0 - _ref_up * v0.dot(_ref_up)
+		var lean_d := (cn.dot(fwd_d.normalized()) if has_contact and fwd_d.length() > 0.05 else 0.0)
+		trace.append("t=%d spd=%.2f lean=%.2f ref=%s cc=%d n=%s" % [
+			Engine.get_physics_frames(), v0.length(), lean_d, str(_ref_up.snappedf(0.01)),
+			state.get_contact_count(), str(cn.snappedf(0.01))])
+
+	grounded = false
+	if has_contact:
+		if not _prev_had_contact:
+			# 真落地/撞入(此前无接触):立即以此面为稳定基准
+			_ref_up = cn
+			_cn_hist.clear()
+		var fwd := v0 - _ref_up * v0.dot(_ref_up)   # 相对稳定基准的水平行进速度
+		var lean := (cn.dot(fwd.normalized()) if fwd.length() > 0.05 else 0.0)
+		# 门用 _prev_had_contact(非 _prev_grounded):凸棱飞出那帧 grounded 转 false,
+		# 但接触仍在——须继续判凸持续飞出,否则下一帧被迫接管、重力每隔帧卷一步。
+		# 落地/撞入第一帧(上帧无接触)不判凸,直接接管。
+		var convex := _prev_had_contact and lean > CONVEX_EPS
+		if not convex:
+			gravity_dir = -cn
+			grounded = true
+			# 历史锥:接触法线最近 8 帧停在 2° 锥内=真贴稳→吸附基准;漂移期间超出→冻结
+			_cn_hist.append(cn)
+			if _cn_hist.size() > 8:
+				_cn_hist.pop_front()
+			if _cn_hist.size() >= 8 and cn.angle_to(_cn_hist[0]) < deg_to_rad(2.0):
+				_ref_up = cn
+	elif _ray_normal.length_squared() > 1e-6:
+		# 无碰撞接触,只有射线:仅小角度维持(过渡弧微腾空),大角度跳变不接管
+		if _ray_normal.angle_to(-gravity_dir) < deg_to_rad(max_stick_angle):
+			gravity_dir = -_ray_normal
+			grounded = true
+	_prev_had_contact = has_contact
+	if not grounded and not has_contact:
+		_cn_hist.clear()   # 真离面才清历史;卷棱飞出(有接触)时保留冻结的基准
+
 	if grounded:
-		gravity_dir = -n.normalized()
 		if airborne_time > 0.25:
 			last_fall_time = airborne_time
 		airborne_time = 0.0
@@ -158,6 +223,18 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.apply_central_force(-lat * grip * mass)
 	elif v.length() > terminal_speed:
 		state.apply_central_force(-v.normalized() * (v.length() - terminal_speed) * 2.0 * mass)
+
+	# T4:空柱 AFK 救援——离面过久且无任何输入时,向场地中心极慢水平漂移。
+	# 任意输入立即取消(has_input),永不干预主动操控;正常坠落 <rescue_after 不触发。
+	rescue_active = false
+	if not grounded and wrap_half.x != INF and airborne_time > rescue_after:
+		var has_input := absf(throttle) > 0.01 or absf(steer) > 0.01
+		if not has_input:
+			var to_c := rescue_center - state.transform.origin
+			var horiz := to_c - up * to_c.dot(up)   # 垂直于当前重力的分量
+			if horiz.length() > 0.5:
+				state.apply_central_force(horiz.normalized() * accel * rescue_accel_frac * mass)
+				rescue_active = true
 
 	speed = v_tan.length() if grounded else v.length()
 

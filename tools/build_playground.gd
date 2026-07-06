@@ -144,7 +144,7 @@ func _add_camera(root: Node3D) -> void:
 	var cam := Camera3D.new()
 	cam.name = "Camera3D"
 	cam.current = true
-	cam.far = 300.0
+	cam.far = 500.0   # T5:垂直单元~100m,要看得到 ±2 层竖直副本(±200m)+余量
 	rig.add_child(cam)
 	root.add_child(rig)
 
@@ -191,9 +191,13 @@ func _add_environment(root: Node3D) -> void:
 	env.ambient_light_color = Color(0.78, 0.79, 0.81)
 	env.ambient_light_energy = 1.2   # 提亮:墙面/底面(背光面)可读性
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.fog_enabled = true           # 均匀距离雾:副本"轻微雾化",无方向性
+	# T5:垂直单元 ~100m,雾要淡到坠落全程能看清下方 1-2 层世界副本(纵深常驻感);
+	# 太浓(0.008)时 ~100m 处副本被雾吃掉一半,"下方有个世界"就看不出来了。
+	env.fog_enabled = true
 	env.fog_light_color = Color(0.68, 0.70, 0.73)
-	env.fog_density = 0.008
+	# 垂直单元~100m,下方最近副本就在 100m 外,坠落早期要看得见它才有纵深常驻感。
+	# 特征距离拉到 ~700m(100m 处仅衰减 13%),让远层副本从坠落第一刻就透出来。
+	env.fog_density = 0.0014
 	we.environment = env
 	root.add_child(we)
 

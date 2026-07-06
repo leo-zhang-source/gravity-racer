@@ -14,6 +14,8 @@ func _process(_dt: float) -> void:
 	if _ball == null:
 		return
 	var state: String = "地面" if _ball.grounded else "离面 %.1f s" % _ball.airborne_time
+	if _ball.rescue_active:
+		state += "  [空柱救援]"
 	var unit: String = "回环未启用!" if _ball.wrap_half.x == INF \
 		else "单元 %.0f×%.0f×%.0f" % [_ball.wrap_half.x * 2, _ball.wrap_half.y * 2, _ball.wrap_half.z * 2]
 	_label.text = "\n".join([
