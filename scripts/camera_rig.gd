@@ -11,7 +11,7 @@ extends Node3D
 @export_group("视角")
 @export var mouse_sensitivity := 0.22   ## 鼠标灵敏度 °/px
 @export var invert_y := false           ## 反转俯仰
-@export var pitch_min_deg := -35.0      ## 俯仰下限(往上看)
+@export var pitch_min_deg := -20.0      ## 俯仰下限(往上看);配合贴地滑行,太低会贴地板
 @export var pitch_max_deg := 78.0       ## 俯仰上限(往下俯看球顶)
 @export var default_pitch_deg := 18.0   ## 初始俯仰(略高于球)
 
@@ -24,6 +24,8 @@ extends Node3D
 @export_group("遮挡")
 @export var collide_margin := 0.35      ## 吊臂扫掠球半径(相机永不穿几何)
 @export var recover_speed := 6.0        ## 遮挡解除后臂长恢复速度 m/s
+@export var min_arm := 2.5              ## 臂长下限:任何情况相机不进球的近景死区(防"卡死")
+@export var ground_clearance := 0.5     ## 相机离行驶面最小净高:低于则沿面滑高(不钻地板/不拉近)
 
 var _ball
 var _up := Vector3.UP           # 平滑追 -gravity_dir 的相机上方向
@@ -34,6 +36,7 @@ var _pos := Vector3.ZERO
 var _arm_len := -1.0
 var _last_ball_pos := Vector3.ZERO
 var _probe := SphereShape3D.new()
+var _ball_radius := 0.5
 
 @onready var _cam: Camera3D = $Camera3D
 
@@ -48,6 +51,7 @@ func _ready() -> void:
 		_ball.wrapped.connect(_on_wrapped)
 		_pos = _ball.global_position
 		_last_ball_pos = _pos
+		_ball_radius = _ball.get("_radius") if _ball.get("_radius") != null else 0.5
 		_up = -_ball.gravity_dir
 		# 初始前向量:球的初始朝向投影到切平面
 		var h: Vector3 = _ball.heading - _up * _ball.heading.dot(_up)
@@ -112,30 +116,44 @@ func _physics_process(dt: float) -> void:
 	_fwd = _fwd.rotated(_up, yaw).normalized()
 	_pitch = clampf(_pitch + pitch_d, deg_to_rad(pitch_min_deg), deg_to_rad(pitch_max_deg))
 
-	# 3) 注入球的移动基:相机水平前方/右方(供 WASD 相对移动)
-	var right := _up.cross(_fwd).normalized()
+	# 3) 注入球的移动基:相机屏幕前方/右方/上方(供 WASD 相对移动 + T3 平行输运)
+	# ⚠️ 屏幕右 = _fwd.cross(_up)(实测 = 相机 basis.x);_up.cross(_fwd) 是屏幕左(T1 镜像bug)
+	var right := _fwd.cross(_up).normalized()
 	_ball.cam_fwd = _fwd
 	_ball.cam_right = right
+	_ball.cam_up = _up
 
-	# 4) 机位:焦点在球(略抬),相机沿 -_fwd 后撤 + 按 pitch 抬升,看向焦点
+	# 4) 机位:焦点在球(略抬),相机沿 -_fwd 后撤 + 按 pitch 抬升,看向焦点。
+	# ⚠️ 顺序关键(T2):先贴地滑行把理想机位抬到行驶面净高之上(抬头看时不钻地板),
+	# 再沿"焦点→抬高后机位"的视线扫掠遮挡——这样脚下地面不在视线上、不会误压臂长
+	# (否则相机往斜下后撤射到地面→臂长被压短→拉近/塌缩,正是 T2 症状)。
 	var focus := bp + _up * aim_up
-	var boom := (-_fwd * cos(_pitch) + _up * sin(_pitch)) * distance
-	var want_len := minf(_cast_boom(focus, boom), distance)
-	if _arm_len < 0.0 or jumped or want_len < _arm_len:
-		_arm_len = want_len
+	var boom_dir := (-_fwd * cos(_pitch) + _up * sin(_pitch)).normalized()
+	var ideal := focus + boom_dir * distance
+	# 贴地滑行:理想机位沿 up 不得低于(行驶面 + 净高)
+	var floor_plane_h := (bp - _up * _ball_radius).dot(_up) + ground_clearance
+	var below := floor_plane_h - ideal.dot(_up)
+	if below > 0.0:
+		ideal += _up * below
+	# 视线遮挡扫掠(排除球自身):只在焦点↔机位间真有几何时压短,带臂长下限防近景死区
+	var to_cam := ideal - focus
+	var target_len := clampf(_cast_boom(focus, to_cam), min_arm, to_cam.length())
+	if _arm_len < 0.0 or jumped or target_len < _arm_len:
+		_arm_len = target_len
 	else:
-		_arm_len = minf(_arm_len + recover_speed * dt, want_len)
+		_arm_len = minf(_arm_len + recover_speed * dt, target_len)
 	global_position = _pos
-	_cam.global_position = focus + boom.normalized() * _arm_len
+	_cam.global_position = focus + to_cam.normalized() * _arm_len
 	_cam.look_at(focus, _up)
 
-## 球形扫掠焦点→机位,返回安全臂长(带 margin,永不穿几何)
+## 球形扫掠焦点→机位,返回安全臂长(排除球自身,只在视线被几何挡时压短)
 func _cast_boom(from: Vector3, boom: Vector3) -> float:
 	var params := PhysicsShapeQueryParameters3D.new()
 	params.shape = _probe
 	params.transform = Transform3D(Basis(), from)
 	params.motion = boom
 	params.collision_mask = 1
+	params.exclude = [_ball.get_rid()] if _ball else []
 	var res := get_world_3d().direct_space_state.cast_motion(params)
 	var frac: float = res[0] if res.size() > 0 else 1.0
 	return boom.length() * frac

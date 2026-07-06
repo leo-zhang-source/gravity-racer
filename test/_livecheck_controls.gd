@@ -30,23 +30,30 @@ func _run() -> void:
 	cam_rig._fwd = Vector3(0.7, 0, -0.7)
 	await _wait(0.3, false)
 
-	# 段1:平地演示相对移动——W 前进 + 中途转视角(轨道相机),看球是否跟相机方向走
+	# 段1:平地 W 前进 + 中途转视角(轨道相机),看球跟相机方向走
 	Input.action_press("move_forward")
-	await _wait(0.8, true)
+	await _wait(0.7, true)
 	cam_rig._mouse_delta += Vector2(700, 0)    # 向右大幅转视角
-	await _wait(1.0, true)
+	await _wait(0.8, true)
 	Input.action_release("move_forward")
-	# 段2:朝墙A方向前进撞墙翻面(斜向),看相机 up 平滑跟随不眩晕
-	cam_rig._mouse_delta += Vector2(0, 0)
-	ball.global_position = Vector3(-16, 1, 8)
+	# 段2:俯仰扫动(T2)——抬头看再低头俯看,球大小应恒定、无拉近/卡死
+	for k in 18:
+		cam_rig._mouse_delta += Vector2(0, 22)   # 抬头(pitch→min)
+		await _wait(0.033, true)
+	for k in 30:
+		cam_rig._mouse_delta += Vector2(0, -22)  # 低头俯看(pitch→max)
+		await _wait(0.033, true)
+	# 段3:斜撞墙B翻面(T3方向 + 相机up平滑跟随)
+	ball.global_position = Vector3(15, 1, -9)
 	ball.linear_velocity = Vector3.ZERO
+	ball.gravity_dir = Vector3.DOWN
 	ball.clear_surface_state()
-	cam_rig._fwd = Vector3(0.3, 0, 0.95)       # 斜朝墙A(+z 偏东)
+	cam_rig._fwd = Vector3(0.95, 0, 0.3)       # 斜朝墙B(+x 偏北)
 	await _wait(0.2, false)
 	Input.action_press("move_forward")
-	await _wait(2.4, true)                       # 冲墙A、翻面上墙
+	await _wait(2.4, true)                       # 冲墙B、翻面上墙
 	Input.action_release("move_forward")
-	await _wait(0.8, true)
+	await _wait(0.6, true)
 	quit(0)
 
 func _wait(seconds: float, capture: bool) -> void:

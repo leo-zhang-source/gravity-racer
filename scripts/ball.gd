@@ -43,9 +43,10 @@ var wrap_half := Vector3(INF, INF, INF)
 var rescue_center := Vector3.ZERO   # 空柱救援漂移目标(=场地中心,WorldWrap 注入)
 var rescue_active := false          # 本帧是否施加了救援力(HUD/测试可读)
 
-# 移动基向量(相机每帧注入:相机水平前方/右方,世界坐标)。球把它们投影到当前切平面驱动。
+# 移动基向量(相机每帧注入:相机屏幕前方/右方/上方,世界坐标)。球据此在切平面驱动。
 var cam_fwd := Vector3.FORWARD
 var cam_right := Vector3.RIGHT
+var cam_up := Vector3.UP
 
 # 无头测试用自动驾驶:沿 heading 驱动(auto_throttle 前后、auto_steer 转 heading),绕开相机
 var autopilot := false
@@ -188,13 +189,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			move_dir = hd.normalized() * auto_throttle
 	else:
 		var mv := Input.get_vector("move_left", "move_right", "move_back", "move_forward")
-		var f := cam_fwd - up * cam_fwd.dot(up)   # 相机前方投影到当前切平面
-		var r := cam_right - up * cam_right.dot(up)
-		if f.length_squared() < 1e-4:             # 相机正对重力轴的退化兜底
-			f = _any_perpendicular(up)
-		if r.length_squared() < 1e-4:
-			r = up.cross(f)
-		move_dir = f.normalized() * mv.y + r.normalized() * mv.x
+		# T3:先在相机屏幕系合成移动方向(cam_fwd/cam_right 已⊥cam_up),再平行输运到球切平面。
+		# 过渡期(相机 up 以 225°/s 慢追、球 up 翻面已跳)两坐标系分歧靠此旋转消除——
+		# 按住 W 时球向随画面连续转、不"抢方向盘";稳态 cam_up≈up 时旋转≈单位阵。
+		var move_screen := cam_fwd * mv.y + cam_right * mv.x
+		if move_screen.length_squared() > 1e-6:
+			if cam_up.dot(up) > -0.9999:
+				move_dir = Quaternion(cam_up, up) * move_screen   # 相机系→球系
+			else:
+				move_dir = move_screen                            # up 反平行的极端退化
+			move_dir = move_dir - up * move_dir.dot(up)           # 保投影到切平面(防数值误差)
 	var move_mag := minf(move_dir.length(), 1.0)
 	if move_mag > 0.01:
 		move_dir = move_dir.normalized()

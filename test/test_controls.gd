@@ -6,6 +6,7 @@ extends SceneTree
 const SCENE := "res://scenes/playground.tscn"
 var ball
 var cam_rig
+var cam: Camera3D
 var report: Array[String] = []
 var fails := 0
 
@@ -15,6 +16,7 @@ func _initialize() -> void:
 	root.add_child(scene)
 	ball = scene.get_node("Ball")
 	cam_rig = scene.get_node("CameraRig")
+	cam = scene.get_node("CameraRig/Camera3D")
 	ball.autopilot = false   # 走真实玩家路径
 	_run()
 
@@ -41,15 +43,15 @@ func _run() -> void:
 	_measure("按S 0.33s 后:速度 %.1f → %.1f m/s" % [spd_w, spd_after])
 	_check("S(反向)→ 明显减速", spd_after < spd_w - 2.0)
 
-	# ―― 3. D 朝相机右方移动 ――
+	# ―― 3. D 朝真屏幕右移动(T1:用相机 basis.x 权威判据,防 A/D 镜像回归) ――
 	await _reset_flat()
-	var cr: Vector3 = _horiz(ball.cam_right)
+	var screen_r: Vector3 = cam.global_transform.basis.x   # 相机 local X = 真屏幕右
 	Input.action_press("move_right")
 	await _steps(50)
 	Input.action_release("move_right")
 	v = ball.linear_velocity
-	_measure("D:速度 %.1f m/s,方向·相机右方 = %.2f" % [v.length(), v.normalized().dot(cr)])
-	_check("D → 朝相机右方移动(dot>0.85)", v.length() > 6.0 and v.normalized().dot(cr) > 0.85)
+	_measure("D:速度 %.1f m/s,方向·真屏幕右 = %.2f" % [v.length(), v.normalized().dot(screen_r)])
+	_check("D → 朝真屏幕右移动(T1 非镜像,dot>0.85)", v.length() > 6.0 and v.normalized().dot(screen_r) > 0.85)
 
 	# ―― 4. 转视角后 W 跟着相机转(相对移动的本质) ――
 	await _reset_flat()
@@ -72,6 +74,37 @@ func _run() -> void:
 	_measure("无输入滑行 3s:速度 %.2f m/s" % ball.linear_velocity.length())
 	_check("无输入 → 阻尼让球最终基本停下(<2 m/s)", ball.linear_velocity.length() < 2.0)
 
+	# ―― 6. 俯仰扫动相机稳定(T2:无缩放/无卡死/无突变) ――
+	await _reset_flat()
+	var dmin := 1e9
+	var dmax := 0.0
+	var max_jump := 0.0
+	var prev_cam: Vector3 = cam.global_position
+	for cyc in 2:
+		for i in 70:
+			cam_rig._mouse_delta += Vector2(0, 6)    # 真实鼠标速度俯仰扫
+			await physics_frame
+			var d1: float = cam.global_position.distance_to(ball.global_position + cam_rig._up * cam_rig.aim_up)
+			dmin = minf(dmin, d1); dmax = maxf(dmax, d1)
+			max_jump = maxf(max_jump, cam.global_position.distance_to(prev_cam))
+			prev_cam = cam.global_position
+		for i in 70:
+			cam_rig._mouse_delta += Vector2(0, -6)
+			await physics_frame
+			var d2: float = cam.global_position.distance_to(ball.global_position + cam_rig._up * cam_rig.aim_up)
+			dmin = minf(dmin, d2); dmax = maxf(dmax, d2)
+			max_jump = maxf(max_jump, cam.global_position.distance_to(prev_cam))
+			prev_cam = cam.global_position
+	_measure("俯仰扫:相机→球距离 [%.2f,%.2f]m,单帧最大位移 %.3fm" % [dmin, dmax, max_jump])
+	_check("T2:俯仰全程球大小恒定(距离波动<1.5m,无拉近)", dmax - dmin < 1.5)
+	_check("T2:不塌缩进近景死区(最近≥min_arm)", dmin >= cam_rig.min_arm - 0.1)
+	_check("T2:无突变帧(单帧位移<球半径0.5)", max_jump < 0.5)
+
+	# ―― 7. 翻面过渡期方向连续(T3:按住W上墙,运动方向单调无反转) ――
+	var flip := await _flip_continuity()
+	_measure("T3:过渡期 %d 帧,方向单帧最大 %.1f°,反转 %d 次" % [flip[0], flip[1], flip[2]])
+	_check("T3:翻面过渡期方向单调无反转(不抢方向盘)", flip[2] == 0 and flip[0] >= 2)
+
 	print("\n===== 操控验收结果 =====")
 	for line in report:
 		print(line)
@@ -89,6 +122,41 @@ func _reset_flat() -> void:
 	ball.gravity_dir = Vector3.DOWN
 	ball.clear_surface_state()
 	await _steps(25)
+
+## T3:按住 W 冲缓弧墙B上墙,返回 [过渡帧数, 单帧最大转角°, 反转次数]
+func _flip_continuity() -> Array:
+	ball.global_position = Vector3(15, 1, -9)
+	ball.linear_velocity = Vector3.ZERO
+	ball.gravity_dir = Vector3.DOWN
+	ball.heading = Vector3(1, 0, 0)
+	ball.clear_surface_state()
+	cam_rig._fwd = Vector3(0.97, 0, 0.25)   # 斜朝墙B(+x)
+	await _steps(20)
+	Input.action_press("move_forward")
+	var wall_g := Vector3(1, 0, 0)
+	var prev := Vector3.ZERO
+	var steps := 0
+	var max_step := 0.0
+	var reversals := 0
+	var t0 := Engine.get_physics_frames()
+	while float(Engine.get_physics_frames() - t0) / 60.0 < 4.0:
+		await physics_frame
+		var vv: Vector3 = ball.linear_velocity
+		var vt: Vector3 = vv - (-ball.gravity_dir) * vv.dot(-ball.gravity_dir)
+		if vt.length() > 2.0:
+			var d: Vector3 = vt.normalized()
+			var g: Vector3 = ball.gravity_dir
+			if prev != Vector3.ZERO and absf(g.y) < 0.98 and g.dot(wall_g) < 0.98:
+				var st := rad_to_deg(d.angle_to(prev))
+				steps += 1
+				max_step = maxf(max_step, st)
+				if st > 90.0:
+					reversals += 1
+			prev = d
+		if ball.gravity_dir.dot(wall_g) > 0.98 and ball.grounded:
+			break
+	Input.action_release("move_forward")
+	return [steps, max_step, reversals]
 
 ## 直接喂相机鼠标增量(无头无真实鼠标),模拟看向
 func _look(dx: float) -> void:
