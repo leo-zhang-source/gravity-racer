@@ -3,9 +3,11 @@
 对应《Demo计划_手感验证》。灰盒游乐场:平地、两个内折角(R1.5 / R3.0)、
 2m 台阶(R0.75 小弧)、10m 沟壑、四周开放边缘、六向循环空间 + 副本渲染。
 
-## 怎么玩
-Godot 打开本项目直接 F5。**W/S** 油门/刹车倒车,**A/D** 转向,**R** 复位。
-HUD 显示:速度、当前重力方向、离面秒数(坠落计时器)、上次坠落时长、回环次数。
+## 怎么玩(操控:鼠标视角 + WASD 相对移动)
+Godot 打开本项目直接 F5。**鼠标**自由控视角(第三人称轨道相机),**WASD** 朝相机的前后左右移动,
+**按与运动反向的键即减速**,**R** 复位,**ESC** 释放鼠标(点击窗口重新捕获)。
+移动是"相对相机"的:视角转了,WASD 的方向跟着转。重力翻面时相机 up 平滑跟随(防眩晕)。
+HUD 显示:速度、当前重力方向、离面秒数(坠落计时器)、上次坠落时长、回环次数、当前世界单元。
 
 ## 参数在哪调(§5 参数日志表 → Inspector)
 | 参数 | 位置 | 说明 |
@@ -13,9 +15,13 @@ HUD 显示:速度、当前重力方向、离面秒数(坠落计时器)、上次�
 | 重力强度 g | Ball → `g_strength` (25) | 越大越"扎实" |
 | 坠落加速系数 | Ball → `fall_accel_coeff` (1=关) | 空窗太长再开 |
 | 空中操控 | Ball → `air_control` (0.85) | 相对地面 |
-| 油门/刹车/转向/抓地 | Ball → 驱动组 | 实效加速≈标称×0.75(摩擦分流去转动) |
-| 相机旋转速度 | CameraRig → `rot_speed_deg` (225=90°/0.4s) | **P0 最关键参数** |
-| 相机旋转曲线 | CameraRig → `rot_curve` | EaseInOut/Linear/EaseOut 三选 |
+| 移动加速/上限 | Ball → `accel` (30) / `max_speed` (22) | 朝相机方向 |
+| 反向制动 | Ball → `brake_strength` (1.6) | 按反向键的额外减速利落度 |
+| 转向跟脚 | Ball → `turn_grip` (6) | 大=跟脚,0=纯漂移 |
+| 无输入阻尼 | Ball → `ground_damp` (1) | 0=纯惯性只靠反向键停 |
+| 鼠标灵敏度 | CameraRig → `mouse_sensitivity` (0.22) | °/px;`invert_y` 反转俯仰 |
+| 相机距离/俯仰 | CameraRig → `distance`(7)/`default_pitch_deg`(18) | 俯仰范围 pitch_min/max |
+| up 追重力速度 | CameraRig → `up_rot_speed_deg` (225) | **翻面防眩晕核心参数** |
 | 过渡弧半径 | Geometry/Fillet* → `radius` | 改了立即重建 |
 | **跨单元坠落时长** | WorldWrap → `target_fall_time` (3.2s) | 反推垂直间距;3.0–4.0 是纵深验收带 |
 | 水平间距 | WorldWrap → `unit_margin.x/z` (20/18) | 环顾/坠落时四周世界的"远处感" |
@@ -28,10 +34,12 @@ HUD 显示:速度、当前重力方向、离面秒数(坠落计时器)、上次�
 
 ## 自动化验证(改完机制脚本后跑)
 ```sh
-<Godot> --headless --path . -s test/headless_sim.gd   # 无头冒烟:翻面/掉落/回环量化断言
-<Godot> --path . -s test/_livecheck.gd                 # 有头录帧到 /tmp/lc_frames(视觉验收用)
+<Godot> --headless --path . -s test/headless_sim.gd    # 无头冒烟:翻面/掉落/回环/救援量化断言(39项)
+<Godot> --headless --path . -s test/test_controls.gd   # 无头:新操控(WASD相对移动/反向减速/转视角)
+<Godot> --path . -s test/_livecheck_controls.gd        # 有头录帧:操控+相机视觉验收(交 codex)
 ```
 ⚠️ 验证物理必须 `Engine.time_scale = 1`:实测 time_scale>1 时力被放大(≈×1.4),数据不可用。
+⚠️ 无头测试走 `ball.autopilot=true`(沿 heading 驱动,绕开相机);手动路径(相机相对移动)靠 test_controls 覆盖。
 
 ## 机制实现要点(scripts/ball.gd)
 - 自定义重力:`gravity_scale=0`,每步 `apply_central_force`;接触法线优先、贴面射线兜底;离面冻结重力方向(3.1-B)。

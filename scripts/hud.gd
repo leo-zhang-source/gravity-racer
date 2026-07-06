@@ -23,7 +23,7 @@ func _process(_dt: float) -> void:
 		"重力  %s   %s" % [_axis_name(_ball.gravity_dir), state],
 		"上次坠落 %.1f s    回环 ×%d    %s" % [_ball.last_fall_time, _ball.wrap_count, unit],
 		"",
-		"W/S 油门·刹车倒车   A/D 转向   R 复位",
+		"鼠标 转视角   WASD 相对移动(反向=减速)   R 复位   ESC 释放鼠标",
 	])
 
 static func _axis_name(d: Vector3) -> String:
