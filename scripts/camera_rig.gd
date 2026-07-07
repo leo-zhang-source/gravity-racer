@@ -111,7 +111,8 @@ func _physics_process(dt: float) -> void:
 
 	# 2) 应用鼠标:yaw 绕 up 转 _fwd,pitch 累积(钳制)
 	var yaw := deg_to_rad(-_mouse_delta.x * mouse_sensitivity)
-	var pitch_d := deg_to_rad(_mouse_delta.y * mouse_sensitivity) * (1.0 if invert_y else -1.0)
+	# 鼠标上滑(relative.y<0)→ 视角向上(pitch 减小,相机降到球后下方、镜头上仰);下滑反之
+	var pitch_d := deg_to_rad(_mouse_delta.y * mouse_sensitivity) * (-1.0 if invert_y else 1.0)
 	_mouse_delta = Vector2.ZERO
 	_fwd = _fwd.rotated(_up, yaw).normalized()
 	_pitch = clampf(_pitch + pitch_d, deg_to_rad(pitch_min_deg), deg_to_rad(pitch_max_deg))
