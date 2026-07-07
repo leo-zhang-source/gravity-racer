@@ -41,8 +41,10 @@ func _add_geometry(root: Node3D) -> void:
 	geo.name = "Geometry"
 	root.add_child(geo)
 
-	_box(geo, "FloorWest", Vector3(28, 2, 34), Vector3(-10, -1, 1), Color(0.72, 0.72, 0.70))
-	_box(geo, "FloorEast", Vector3(10, 2, 34), Vector3(19, -1, 1), Color(0.68, 0.66, 0.60))
+	# 地板压暗(0.72→~0.5):亮背景/雾(0.68)下,近处地面要暗才有对比、清晰;远处被亮雾
+	# 推回背景色而融入——近暗远亮的纵深(修复计划4.0 T4,codex 指出原来偏白偏平)
+	_box(geo, "FloorWest", Vector3(28, 2, 34), Vector3(-10, -1, 1), Color(0.50, 0.52, 0.55))
+	_box(geo, "FloorEast", Vector3(10, 2, 34), Vector3(19, -1, 1), Color(0.47, 0.49, 0.52))
 	_box(geo, "WallA", Vector3(20, 10, 2), Vector3(-14, 5, 17), Color(0.55, 0.62, 0.78))
 	_box(geo, "WallB", Vector3(2, 10, 14), Vector3(23, 5, -9), Color(0.52, 0.72, 0.70))
 	_box(geo, "StepDeck", Vector3(8, 2, 8), Vector3(19, 1, 10), Color(0.60, 0.74, 0.55))
@@ -191,13 +193,13 @@ func _add_environment(root: Node3D) -> void:
 	env.ambient_light_color = Color(0.78, 0.79, 0.81)
 	env.ambient_light_energy = 1.2   # 提亮:墙面/底面(背光面)可读性
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	# T5:垂直单元 ~100m,雾要淡到坠落全程能看清下方 1-2 层世界副本(纵深常驻感);
-	# 太浓(0.008)时 ~100m 处副本被雾吃掉一半,"下方有个世界"就看不出来了。
+	# 修复计划4.0 T3:雾-层配比消除"地图闪现"。垂直单元~104m,近层104/远层208m。
+	# 指数雾 0.006:208m 达 71%、104m 达 46%——配合副本按层材质淡出(world_wrap far_fade,
+	# 远层材质≈背景),远层的"出现"被双重手段(材质≈背景 + 雾)盖住,坠落无 pop-in。
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.68, 0.70, 0.73)
-	# 垂直单元~100m,下方最近副本就在 100m 外,坠落早期要看得见它才有纵深常驻感。
-	# 特征距离拉到 ~700m(100m 处仅衰减 13%),让远层副本从坠落第一刻就透出来。
-	env.fog_density = 0.0014
+	env.fog_density = 0.006
+	env.fog_aerial_perspective = 0.5   # 减轻近处雾感,保近层可辨
 	we.environment = env
 	root.add_child(we)
 

@@ -20,9 +20,10 @@ extends Node3D
 ## 场地内部的台阶/沟壑短掉落不受影响(它们不穿整个单元)。0=用 unit_margin.y 固定值。
 @export var target_fall_time := 3.2
 @export var copies_enabled := true                 ## 视觉副本开关
-@export_range(1, 3) var copy_layers_v := 2         ## 竖直(世界Y)副本层数:坠落纵深感(T5)
+@export_range(1, 3) var copy_layers_v := 2         ## 竖直(世界Y)副本层数:坠落纵深感
 @export_range(1, 3) var copy_layers_h := 1         ## 水平(X/Z)副本层数:环顾远景,控制节点数
-@export var copy_color := Color(0.30, 0.33, 0.40)  ## 副本统一材质色(暗于本体,配合雾)
+## 副本与本体逐面同色(顶点色烘焙),远层靠环境雾融入背景——这是瞬移无缝(球从本体
+## 旁送到副本旁地面不跳色)+ 消除远层 pop 的前提(修复计划4.0)。
 
 var unit_size := Vector3.ZERO
 
@@ -51,6 +52,10 @@ func _setup() -> void:
 		% [aabb.size.snappedf(0.1), unit_size.snappedf(0.1),
 		_fall_time(unit_size.y, ball.g_strength, ball.terminal_speed)])
 	if copies_enabled:
+		# 副本 mesh 靠 CSG.bake_static_mesh(),需等 CSG 求值完(启动早期返回空);
+		# wrap 注入已在上面完成、不依赖它,副本晚几帧出现无碍
+		for i in 8:
+			await get_tree().process_frame
 		_spawn_copies(geo)
 
 ## 自由落体距离(重力 g、终速 term):加速段抛物线,到终速后匀速
@@ -99,35 +104,81 @@ func _merged_aabb(geo: Node3D) -> AABB:
 	return result
 
 func _spawn_copies(geo: Node3D) -> void:
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = copy_color
-	dark.roughness = 1.0
-	# 第一层:26 邻域全铺——只铺 ±轴向 6 个的话,从场地角落斜向飞出/坠落时
-	# 视线里的对角格是空的,瞬移前后画面不一致(§3 自查点 1 穿帮)
+	# T1:副本用烘焙合并 Mesh 的实例(MeshInstance3D 共享同一 mesh 资源),不再 duplicate
+	# 整棵 CSG 树——CSG 实时求值极贵,层数一加节点数/帧耗爆炸。烘焙后加层才加得起。
+	# ⚠️ 副本必须与本体视觉完全一致(顶点色 = 本体各面色),否则瞬移把球从本体旁送到
+	# 副本旁时地面颜色跳变=穿帮(修复计划4.0 codex 发现的"白色平台突现")。
+	var mesh := _bake_combined_mesh(geo)
+	if mesh == null:
+		push_warning("WorldWrap:副本 mesh 烘焙为空,跳过副本(CSG 未烘焙完?)")
+		return
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true   # 显示烘焙进 mesh 的本体各面色
+	mat.roughness = 1.0
+	for cell in _copy_cells():
+		var mi := MeshInstance3D.new()
+		mi.name = "Copy_%+d%+d%+d" % [int(cell.x), int(cell.y), int(cell.z)]
+		mi.mesh = mesh                                   # 共享同一 mesh 资源
+		mi.position = geo.global_position + cell * unit_size
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = mat                        # 所有副本同一材质=与本体一致
+		add_child(mi)
+
+## 副本单元格集合:第1层 26 邻域全铺(对角无缝),竖直/水平各按层数加深,
+## 竖直加层补 3×3 斜邻格(坠落斜视角不留空洞)
+func _copy_cells() -> Array:
+	var cells := []
 	for dx in [-1, 0, 1]:
 		for dy in [-1, 0, 1]:
 			for dz in [-1, 0, 1]:
-				if dx == 0 and dy == 0 and dz == 0:
-					continue
-				_spawn_copy(geo, dark, Vector3(dx, dy, dz))
-	# T5:竖直(世界Y)多铺几层——坠落主要沿 Y,要能一路看到下方的世界副本;
-	# 水平层数单独控制(环顾用,不必多),避免节点数爆炸
+				if dx != 0 or dy != 0 or dz != 0:
+					cells.append(Vector3(dx, dy, dz))
 	for layer in range(2, copy_layers_v + 1):
-		_spawn_copy(geo, dark, Vector3(0, layer, 0))
-		_spawn_copy(geo, dark, Vector3(0, -layer, 0))
+		for dx in [-1, 0, 1]:
+			for dz in [-1, 0, 1]:
+				cells.append(Vector3(dx, layer, dz))
+				cells.append(Vector3(dx, -layer, dz))
 	for layer in range(2, copy_layers_h + 1):
 		for ax in [0, 2]:
 			for s in [-1.0, 1.0]:
-				var cell := Vector3.ZERO
-				cell[ax] = s * layer
-				_spawn_copy(geo, dark, cell)
+				var c := Vector3.ZERO
+				c[ax] = s * layer
+				cells.append(c)
+	return cells
 
-func _spawn_copy(geo: Node3D, dark: Material, cell: Vector3) -> void:
-	var copy := geo.duplicate() as Node3D
-	copy.name = "Copy_%+d%+d%+d" % [int(cell.x), int(cell.y), int(cell.z)]
-	add_child(copy)
-	copy.global_position = geo.global_position + cell * unit_size
-	for shape in copy.find_children("*", "CSGShape3D", true, false):
-		shape.use_collision = false
-		shape.material_override = dark
-		shape.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+## 把 Geometry 下所有 CSG 烘焙的静态 mesh 合并成一份 ArrayMesh(相对 geo 局部坐标),
+## 顶点色 = 各 CSG 的 material.albedo_color(让副本与本体逐面同色)
+func _bake_combined_mesh(geo: Node3D) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var geo_inv := geo.global_transform.affine_inverse()
+	var any := false
+	for csg in geo.find_children("*", "CSGShape3D", true, false):
+		var baked: ArrayMesh = (csg as CSGShape3D).bake_static_mesh()
+		if baked == null or baked.get_surface_count() == 0:
+			continue
+		var col := Color(0.6, 0.6, 0.6)
+		var csg_mat = (csg as CSGShape3D).material
+		if csg_mat is StandardMaterial3D:
+			col = (csg_mat as StandardMaterial3D).albedo_color
+		var xform := geo_inv * (csg as Node3D).global_transform
+		for s in baked.get_surface_count():
+			var arr := baked.surface_get_arrays(s)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var norms = arr[Mesh.ARRAY_NORMAL]   # 可能为 null(弱类型判空)
+			var idx = arr[Mesh.ARRAY_INDEX]      # 可能为 null
+			var has_n: bool = norms != null and norms.size() == verts.size()
+			if idx != null and idx.size() > 0:
+				for ii in idx:
+					st.set_color(col)
+					if has_n:
+						st.set_normal((xform.basis * norms[ii]).normalized())
+					st.add_vertex(xform * verts[ii])
+			else:
+				for vi in verts.size():
+					st.set_color(col)
+					if has_n:
+						st.set_normal((xform.basis * norms[vi]).normalized())
+					st.add_vertex(xform * verts[vi])
+		any = true
+	return st.commit() if any else null
