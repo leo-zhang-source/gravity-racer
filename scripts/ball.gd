@@ -108,7 +108,16 @@ func _physics_process(_dt: float) -> void:
 	var query := PhysicsRayQueryParameters3D.create(
 		from, from + gravity_dir * _radius * stick_ray_factor, 1, [get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	_ray_normal = hit["normal"] if hit else Vector3.ZERO
+	if hit:
+		_ray_normal = hit["normal"]
+		# 修复计划7.0 · T1:射线命中过渡弧也换解析法线(与接触路径同一处理,同用鸭子判定)
+		var rc = hit["collider"]
+		if rc != null and rc.has_method("get_analytic_normal"):
+			var an: Vector3 = rc.get_analytic_normal(global_position)
+			if an.length_squared() > 1e-6:
+				_ray_normal = an if an.dot(_ray_normal) >= 0.0 else -an
+	else:
+		_ray_normal = Vector3.ZERO
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var dt := state.step
@@ -127,8 +136,30 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var v0 := state.linear_velocity
 	var has_contact := false
 	var cn := Vector3.ZERO
+	var fillet_cn := Vector3.ZERO
+	var on_fillet := false
 	for i in state.get_contact_count():
-		cn += state.get_contact_local_normal(i)
+		var n := state.get_contact_local_normal(i)
+		# 修复计划7.0 · T1:命中过渡弧时用解析法线替换面片法线(消 24 面片的 3.75° 台阶),
+		# 让重力方向连续旋转、慢速过弧不再咔咔跳。判据/接管逻辑一律不动;解析法线对齐
+		# 面片法线符号(an·n≥0)兜底,凹凸弧、任何朝向都稳。
+		# ⚠️ 用 has_method 鸭子判定而非 `is FilletArc`:class_name 的全局注册在无头 -s
+		# (编辑器未扫描 .godot 类缓存前)拿不到、会解析报错;鸭子判定与缓存无关、随时可跑。
+		var col := state.get_contact_collider_object(i)
+		if col != null and col.has_method("get_analytic_normal"):
+			var an: Vector3 = col.get_analytic_normal(global_position)
+			if an.length_squared() > 1e-6:
+				fillet_cn += an if an.dot(n) >= 0.0 else -an
+				on_fillet = true
+			else:
+				cn += n
+		else:
+			cn += n
+	# 弧接触优先:入弧/出弧接缝处球同时贴弧与相邻平面时,只取弧解析法线——否则会与被钉住的
+	# 平面 facet(+Y地面/+X墙面)混合,等平面接触那帧突然消失时 cn 猛跳(实测弧内 12° 处 4.3°
+	# 尖峰根因)。解析法线在弧两端已钳到平面法线,故忽略平面接触不产生任何不连续。
+	if on_fillet:
+		cn = fillet_cn
 	if cn.length_squared() > 1e-6:
 		cn = cn.normalized()
 		has_contact = true

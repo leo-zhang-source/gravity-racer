@@ -19,7 +19,11 @@ extends Node3D
 @export var distance := 7.0             ## 相机到球距离
 @export var aim_up := 1.0               ## 视线焦点在球上方偏移(球在画面高度)
 @export var fov := 75.0
-@export var up_rot_speed_deg := 225.0   ## up 追重力方向速度 °/s(90°用0.4s;翻面防眩晕核心)
+@export var up_rot_speed_deg := 225.0   ## up 追重力角速度 °/s 上限(大角度;90°翻面≈0.4s;防眩晕核心)
+## 修复计划7.0 · T2:up 追重力从"恒速"改"角度成比例阻尼"——大角度封顶 up_rot_speed_deg
+## (翻面 0.4s 不回归),小角度按比例衰减(消"单帧完成小跳变"的硬感,给 T1 后残余微步进上保险)。
+@export var up_damp_rate := 40.0        ## 比例阻尼增益 /s(越大越接近原恒速、追得越快)
+@export var up_rot_min_deg := 45.0      ## up 追重力角速度下限 °/s(防小角度指数拖尾;调小=更柔但收尾慢)
 
 @export_group("遮挡")
 @export var collide_margin := 0.35      ## 吊臂扫掠球半径(相机永不穿几何)
@@ -96,7 +100,11 @@ func _physics_process(dt: float) -> void:
 	else:
 		var ang := _up.angle_to(target_up)
 		if ang > 1e-5:
-			var t: float = minf(1.0, deg_to_rad(up_rot_speed_deg) * dt / ang)
+			# 修复计划7.0 · T2:角速度 = 角度成比例(阻尼),封顶 up_rot_speed_deg、下限 up_rot_min_deg。
+			# 大角度→封顶(90°翻面≈0.4s 不回归);小角度→比例衰减(柔),下限防指数拖尾过长。
+			var omega := clampf(up_damp_rate * ang,
+				deg_to_rad(up_rot_min_deg), deg_to_rad(up_rot_speed_deg))
+			var t: float = minf(1.0, omega * dt / ang)
 			new_up = _up.slerp(target_up, t)
 	if _up.dot(new_up) < 0.999999 and _up.cross(new_up).length_squared() > 1e-12:
 		_fwd = (Quaternion(_up, new_up) * _fwd)
