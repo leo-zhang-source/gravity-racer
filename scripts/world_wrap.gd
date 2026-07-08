@@ -1,31 +1,39 @@
 extends Node3D
-## 循环空间(问题清单 #2/#3):
-## 1) 按场地包围盒+边距算世界单元,注入球(球在 _integrate_forces 里瞬移回绕);
-## 2) 生成 ±X/±Y/±Z 视觉副本(无碰撞、调暗)——坠落瞄准的信息来源,瞬移隐形的前提。
+## 循环空间(问题清单 #2/#3;修复计划5.0 距离渐显;修复计划6.0 六方向统一):
+## 1) 按场地包围盒算世界单元,注入球(球在 _integrate_forces 里瞬移回绕);
+## 2) 生成六方向视觉副本(无碰撞)——坠落/环顾瞄准的信息来源,瞬移隐形的前提。
 ##
 ## ⚠️ 包围盒必须从 CSG 节点定义解析计算(Box=size,Polygon=顶点×depth),
 ## 不能用 get_aabb():正常游戏启动时 CSG 网格未必烘焙完,拿到空 AABB 会让
 ## 世界单元退化成边距大小——回环边界切进场地(计数狂涨)、副本叠在原场地上
 ## (画面变"滑板公园")、天空无副本。2026-07-05 录屏的 #2/#3/#6 全是这一个根因。
 ##
-## ⚠️ 水平边距必须小于球的直径(1m):副本间缝隙若宽于球,会形成竖直方向
-## 掉穿一切的无限坠落柱(违背 T_max)。垂直边距是"坠落空窗"的主调节旋钮。
+## 修复计划6.0:三轴单元统一成一个 U(由 target_fall_time 反推),让"1.6U 全实/2.3U 全透/
+## 第3层诞生在 3U"这套渐显配比对六个方向同时成立——水平闪现的根因是水平层数与渐显窗口
+## 没对齐(旧 copy_layers_h=1 把水平副本全塞进 <D_near 的全实区,穿越即 100% 不透明弹出)。
+## (旧注释"水平边距须<球径"已随 ball.gd 的 AFK 空柱救援上线而作废,删。)
 
 @export var geometry_path: NodePath
 @export var ball_path: NodePath
-## 水平边距(米):前后左右缝隙,越大坠落时四周世界越有"远处感"。
-## ⚠️ 一旦 >球径(1m),副本间会出现竖直贯通空柱——须配合 ball.gd 的 AFK 救援(T4)。
+## 目标跨单元坠落时长(秒):U 的唯一来源(修复计划6.0)。>0 时据此反推坠落距离 U,
+## 三轴单元统一 = U×U×U;3.0–4.0 是验收带,默认 3.0(U≈94.5m)。想改坠落时长只调这一个,
+## 其余(单元/边距/渐显窗口/副本格)全自动跟随。≤0 时退回下面 unit_margin 的兼容路径。
+@export var target_fall_time := 3.0
+## 兼容回退项(修复计划6.0 退役):仅当 target_fall_time ≤ 0 时启用,单元 = 场地包围盒 + 此三元组
+## (各轴可不同)。正常路径用统一 U,不读此值。
 @export var unit_margin := Vector3(20.0, 8.0, 18.0)
-## 目标跨单元坠落时长(秒):>0 时据此反推垂直间距(T2)。3.0–4.0 是验收带;
-## 场地内部的台阶/沟壑短掉落不受影响(它们不穿整个单元)。0=用 unit_margin.y 固定值。
-@export var target_fall_time := 3.2
 @export var copies_enabled := true                 ## 视觉副本开关
-@export_range(1, 3) var copy_layers_v := 2         ## 竖直(世界Y)副本层数:坠落纵深感
-@export_range(1, 3) var copy_layers_h := 1         ## 水平(X/Z)副本层数:环顾远景,控制节点数
+## 副本距离渐显(修复计划5.0/6.0):把"隐没"从雾接管过来——按到相机距离给副本材质算不透明度,
+## D_near(此×U)内全实、D_far(此×U)外全透、之间单调渐隐。新副本恒诞生在 D_far 外(全透明)故永不弹出。
+## 按"单元 U 倍数"存,换 target_fall_time 自动缩放。六方向同一套(单元统一后对全轴生效)。
+## ⚠️ fade_far_units 必须 < 3(最远层在 3U):否则最远层落在渐显窗口内、永不全透,远边缘会 pop。
+@export var fade_near_units := 1.6                  ## 全不透明半径 = 此×U(默认 U≈94.5m ⇒ ≈151m)
+@export var fade_far_units := 2.3                   ## 全透明半径 = 此×U(≈217m);须 < 3(最远层 3U 之内)
 ## 副本与本体逐面同色(顶点色烘焙),远层靠环境雾融入背景——这是瞬移无缝(球从本体
 ## 旁送到副本旁地面不跳色)+ 消除远层 pop 的前提(修复计划4.0)。
 
-var unit_size := Vector3.ZERO
+var unit_size := Vector3.ZERO   # 三轴单元尺寸(修复计划6.0 统一后 = U×U×U)
+var wrap_U := 0.0               # 统一单元 U(渐显窗口/最远层的基准;某轴被场地顶大时仍用它算渐显)
 
 func _ready() -> void:
 	# 等一帧让所有节点进树、全局变换就绪(包围盒计算不依赖 CSG 烘焙)
@@ -39,18 +47,29 @@ func _setup() -> void:
 	if aabb.size.x < 4.0 or aabb.size.y < 0.5 or aabb.size.z < 4.0:
 		push_error("WorldWrap:场地包围盒异常 %s——回环与副本已禁用,检查 Geometry 内容" % aabb)
 		return
-	# T2:垂直单元高 = 目标坠落时长反推的坠落距离;边距 = 该高度 − 场地自身高
-	var margin_y := unit_margin.y
+	# 修复计划6.0 · T1:三轴统一单元 U = target_fall_time 反推的跨单元坠落距离。
+	# 各轴单元 = U;若某轴场地边长+2 > U(未来场地变大),该轴以场地边长+2 兜底并告警(单元非均匀)。
 	if target_fall_time > 0.0:
-		var fall_h := _fall_height(target_fall_time, ball.g_strength, ball.terminal_speed)
-		margin_y = maxf(fall_h - aabb.size.y, 2.0)
-	unit_size = aabb.size + Vector3(unit_margin.x, margin_y, unit_margin.z)
+		wrap_U = _fall_height(target_fall_time, ball.g_strength, ball.terminal_speed)
+		unit_size = Vector3(
+			maxf(wrap_U, aabb.size.x + 2.0),
+			maxf(wrap_U, aabb.size.y + 2.0),
+			maxf(wrap_U, aabb.size.z + 2.0))
+		for ax in 3:
+			if unit_size[ax] > wrap_U + 0.01:
+				push_warning("WorldWrap:%s 轴场地过大,单元非均匀(%.1f>U %.1f)——增大 target_fall_time 或缩场地"
+					% [["X", "Y", "Z"][ax], unit_size[ax], wrap_U])
+	else:
+		# 兼容回退(target_fall_time ≤ 0):旧的 场地+unit_margin 三元组,各轴可不同
+		unit_size = aabb.size + unit_margin
+		wrap_U = unit_size.y
 	ball.wrap_center = aabb.get_center()
 	ball.wrap_half = unit_size * 0.5
 	ball.rescue_center = ball.wrap_center   # 空柱救援(T4)的漂移目标 = 场地中心
-	print("WorldWrap:场地=%s 单元=%s 跨单元坠落≈%.1fs"
-		% [aabb.size.snappedf(0.1), unit_size.snappedf(0.1),
-		_fall_time(unit_size.y, ball.g_strength, ball.terminal_speed)])
+	var uniform: bool = is_equal_approx(unit_size.x, unit_size.y) and is_equal_approx(unit_size.x, unit_size.z)
+	print("WorldWrap:场地=%s 单元=%s(U≈%.1f,三轴%s) 跨单元坠落≈%.1fs"
+		% [aabb.size.snappedf(0.1), unit_size.snappedf(0.1), wrap_U,
+		"统一" if uniform else "非均匀!", _fall_time(unit_size.y, ball.g_strength, ball.terminal_speed)])
 	if copies_enabled:
 		# 副本 mesh 靠 CSG.bake_static_mesh(),需等 CSG 求值完(启动早期返回空);
 		# wrap 注入已在上面完成、不依赖它,副本晚几帧出现无碍
@@ -115,7 +134,22 @@ func _spawn_copies(geo: Node3D) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true   # 显示烘焙进 mesh 的本体各面色
 	mat.roughness = 1.0
-	for cell in _copy_cells():
+	# 修复计划5.0/6.0 · 副本距离渐显(把"隐没"从雾接管过来,终结六方向"突然出现")。
+	# 用内建 distance fade 的 Pixel Dither 模式——抖动+discard 走不透明通道,不进半透明排序,
+	# 从根上避免多副本互相排序错乱闪烁。Godot 语义:min<max=近隐远显;min>max 时反转成
+	# "近显远隐"(正是所需),故 min=D_far(远处全透)、max=D_near(近处全实)。距离取视空间
+	# 深度,单一共享材质对所有副本逐像素各按自身距离生效。基准用统一 U(六方向等价)。
+	var d_near := fade_near_units * wrap_U
+	var d_far := fade_far_units * wrap_U
+	mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+	mat.distance_fade_min_distance = d_far
+	mat.distance_fade_max_distance = d_near
+	var cells := _copy_cells()
+	var farthest := 3.0 * wrap_U   # 最远层=六向第3层板,诞生距离 3U(须 > D_far 才在全透明区出生)
+	print("WorldWrap:副本距离渐显 D_near=%.0fm(%.1f×U) D_far=%.0fm(%.1f×U);最远层≈%.0fm(3U) %s D_far;副本 %d 格"
+		% [d_near, fade_near_units, d_far, fade_far_units, farthest,
+		">" if farthest > d_far else "≤(!渐显窗口塞不满)", cells.size()])
+	for cell in cells:
 		var mi := MeshInstance3D.new()
 		mi.name = "Copy_%+d%+d%+d" % [int(cell.x), int(cell.y), int(cell.z)]
 		mi.mesh = mesh                                   # 共享同一 mesh 资源
@@ -124,26 +158,27 @@ func _spawn_copies(geo: Node3D) -> void:
 		mi.material_override = mat                        # 所有副本同一材质=与本体一致
 		add_child(mi)
 
-## 副本单元格集合:第1层 26 邻域全铺(对角无缝),竖直/水平各按层数加深,
-## 竖直加层补 3×3 斜邻格(坠落斜视角不留空洞)
+## 副本单元格集合(修复计划6.0:六方向统一)。切比雪夫半径 ≤2 全铺(5×5×5−中心=124 格)——
+## 任意方向(含 XZ 对角)近场无洞;再沿六个轴向各补一块半径3的 3×3 板(54 格)——让每个方向
+## 的最远副本诞生在 3U(>D_far)、在全透明区出生,渐显窗口 [D_near,D_far] 恒有内容平滑显形。
+## 共 178 格(共享同一烘焙 mesh 的静态实例,<200 预算)。⚠️ 六向对称是"所有方向观感一致"的前提。
+## 性能兜底(F5 帧率不足才动,按序砍,绝不砍第3层轴向板=防 pop 底线):
+##   ①先砍半径2的竖直斜格 |dy|=2(坠落已由 ±Y 轴向板覆盖);②再把半径2收成"XZ 平面环+竖直板"。
 func _copy_cells() -> Array:
 	var cells := []
-	for dx in [-1, 0, 1]:
-		for dy in [-1, 0, 1]:
-			for dz in [-1, 0, 1]:
+	# 切比雪夫半径 ≤2 全铺(5×5×5 除中心 = 124 格)
+	for dx in [-2, -1, 0, 1, 2]:
+		for dy in [-2, -1, 0, 1, 2]:
+			for dz in [-2, -1, 0, 1, 2]:
 				if dx != 0 or dy != 0 or dz != 0:
 					cells.append(Vector3(dx, dy, dz))
-	for layer in range(2, copy_layers_v + 1):
-		for dx in [-1, 0, 1]:
-			for dz in [-1, 0, 1]:
-				cells.append(Vector3(dx, layer, dz))
-				cells.append(Vector3(dx, -layer, dz))
-	for layer in range(2, copy_layers_h + 1):
-		for ax in [0, 2]:
-			for s in [-1.0, 1.0]:
-				var c := Vector3.ZERO
-				c[ax] = s * layer
-				cells.append(c)
+	# 六向第3层 3×3 板(半径3,垂直该轴的 ±1 面):±X/±Y/±Z 各一块,共 54 格
+	for s in [-3, 3]:
+		for a in [-1, 0, 1]:
+			for b in [-1, 0, 1]:
+				cells.append(Vector3(s, a, b))   # ±X 板
+				cells.append(Vector3(a, s, b))   # ±Y 板
+				cells.append(Vector3(a, b, s))   # ±Z 板
 	return cells
 
 ## 把 Geometry 下所有 CSG 烘焙的静态 mesh 合并成一份 ArrayMesh(相对 geo 局部坐标),

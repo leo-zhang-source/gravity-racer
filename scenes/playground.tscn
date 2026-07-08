@@ -16,8 +16,9 @@ ambient_light_energy = 1.2
 tonemap_mode = 2
 fog_enabled = true
 fog_light_color = Color(0.68, 0.7, 0.73, 1)
-fog_density = 0.006
+fog_density = 0.004
 fog_aerial_perspective = 0.5
+auto_exposure_enabled = false
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rlvb3"]
 albedo_color = Color(0.5, 0.52, 0.55, 1)
