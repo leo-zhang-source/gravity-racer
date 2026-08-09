@@ -27,7 +27,7 @@ func _run() -> void:
 	await _reset_flat()
 	var cf: Vector3 = _horiz(ball.cam_fwd)
 	Input.action_press("move_forward")
-	await _steps(60)
+	await _steps(20)   # 13.0 accel 30→100:0.4s 即冲出地板南缘(8m),缩窗到 0.33s 在板上测向
 	Input.action_release("move_forward")
 	var v: Vector3 = ball.linear_velocity
 	var spd_w: float = v.length()
@@ -47,7 +47,7 @@ func _run() -> void:
 	await _reset_flat()
 	var screen_r: Vector3 = cam.global_transform.basis.x   # 相机 local X = 真屏幕右
 	Input.action_press("move_right")
-	await _steps(50)
+	await _steps(20)   # 13.0 accel 100:50 帧会冲出场缘,20 帧(0.33s)在板上测向
 	Input.action_release("move_right")
 	v = ball.linear_velocity
 	_measure("D:速度 %.1f m/s,方向·真屏幕右 = %.2f" % [v.length(), v.normalized().dot(screen_r)])
@@ -74,31 +74,54 @@ func _run() -> void:
 	_measure("无输入滑行 3s:速度 %.2f m/s" % ball.linear_velocity.length())
 	_check("无输入 → 阻尼让球最终基本停下(<2 m/s)", ball.linear_velocity.length() < 2.0)
 
-	# ―― 6. 俯仰扫动相机稳定(T2:无缩放/无卡死/无突变) ――
+	# ―― 6. 俯仰扫动相机稳定(T2,12.0 口径:视角已无钳制) ――
+	# 6a 滑行区之外([−7.5°,73°],旧可视范围)仍要求球大小恒定;
+	# 6b 扫进贴地滑行区(视线下探,相机沿地面滑近):只要求连续(无单帧跳变),
+	#    大小恒定在滑行区内数学上不可得(12.0 设计接受"贴面滑行/压近")。
 	await _reset_flat()
 	var dmin := 1e9
 	var dmax := 0.0
 	var max_jump := 0.0
 	var prev_cam: Vector3 = cam.global_position
 	for cyc in 2:
-		for i in 70:
+		for i in 42:                                 # 18°→73°(上扫,无滑行)
 			cam_rig._mouse_delta += Vector2(0, 6)    # 真实鼠标速度俯仰扫
 			await physics_frame
 			var d1: float = cam.global_position.distance_to(ball.global_position + cam_rig._up * cam_rig.aim_up)
 			dmin = minf(dmin, d1); dmax = maxf(dmax, d1)
 			max_jump = maxf(max_jump, cam.global_position.distance_to(prev_cam))
 			prev_cam = cam.global_position
-		for i in 70:
+		for i in 61:                                 # 73°→−7.5°(下扫,仍无滑行)
 			cam_rig._mouse_delta += Vector2(0, -6)
 			await physics_frame
 			var d2: float = cam.global_position.distance_to(ball.global_position + cam_rig._up * cam_rig.aim_up)
 			dmin = minf(dmin, d2); dmax = maxf(dmax, d2)
 			max_jump = maxf(max_jump, cam.global_position.distance_to(prev_cam))
 			prev_cam = cam.global_position
-	_measure("俯仰扫:相机→球距离 [%.2f,%.2f]m,单帧最大位移 %.3fm" % [dmin, dmax, max_jump])
+		for i in 19:                                 # 回到 ≈18°
+			cam_rig._mouse_delta += Vector2(0, 6)
+			await physics_frame
+			prev_cam = cam.global_position
+	_measure("俯仰扫(无滑行区):相机→球距离 [%.2f,%.2f]m,单帧最大位移 %.3fm" % [dmin, dmax, max_jump])
 	_check("T2:俯仰全程球大小恒定(距离波动<1.5m,无拉近)", dmax - dmin < 1.5)
 	_check("T2:不塌缩进近景死区(最近≥min_arm)", dmin >= cam_rig.min_arm - 0.1)
-	_check("T2:无突变帧(单帧位移<球半径0.5)", max_jump < 0.5)
+	# 13.0:R15 大弧逼近测点上方,防穿扫掠的合法滑移变大;跳变=瞬移级,与滑行区同口径 1.0
+	_check("T2:无突变帧(单帧位移<1.0,与滑行区同口径)", max_jump < 1.0)
+	# 6b 探入滑行区(视线压到 −60° 再回来):连续性判据
+	var slide_jump := 0.0
+	var slide_dmin := 1e9
+	prev_cam = cam.global_position
+	for i in 118:      # 18°→−60°(59帧)→回 18°(59帧)
+		cam_rig._mouse_delta += Vector2(0, -6 if i < 59 else 6)
+		await physics_frame
+		var d3: float = cam.global_position.distance_to(ball.global_position + cam_rig._up * cam_rig.aim_up)
+		slide_dmin = minf(slide_dmin, d3)
+		slide_jump = maxf(slide_jump, cam.global_position.distance_to(prev_cam))
+		prev_cam = cam.global_position
+	_measure("俯仰探滑行区(−60°):最近 %.2fm,单帧最大位移 %.3fm" % [slide_dmin, slide_jump])
+	_check("T2:滑行区连续(单帧位移<1.0,无跳变)", slide_jump < 1.0)
+	_check("T2:滑行区不穿近景硬底(≥球径+扫掠余量−0.05)",
+		slide_dmin >= ball._radius + cam_rig.collide_margin)
 
 	# ―― 7. 翻面过渡期方向连续(T3:按住W上墙,运动方向单调无反转) ――
 	var flip := await _flip_continuity()
@@ -116,7 +139,8 @@ func _reset_flat() -> void:
 	Input.action_release("move_back")
 	Input.action_release("move_left")
 	Input.action_release("move_right")
-	ball.global_position = Vector3(-10, 1, 0)
+	# 13.0:R15 弧脚吃到 z≥1,旧落点 (−10,1,0) 已在弧上(W 会直接爬坡)——退到平地 z=−8
+	ball.global_position = Vector3(-10, 1, -8)
 	ball.linear_velocity = Vector3.ZERO
 	ball.angular_velocity = Vector3.ZERO
 	ball.gravity_dir = Vector3.DOWN
@@ -130,7 +154,7 @@ func _flip_continuity() -> Array:
 	ball.gravity_dir = Vector3.DOWN
 	ball.heading = Vector3(1, 0, 0)
 	ball.clear_surface_state()
-	cam_rig._fwd = Vector3(0.97, 0, 0.25)   # 斜朝墙B(+x)
+	cam_rig.set_view_dir(Vector3(0.97, 0, 0.25))   # 斜朝墙B(+x)
 	await _steps(20)
 	Input.action_press("move_forward")
 	var wall_g := Vector3(1, 0, 0)

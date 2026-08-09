@@ -1,6 +1,8 @@
 extends SceneTree
-## 修复计划7.0 · T1 验收:慢速(≈0.5 m/s)过 FilletA(R1.5),逐物理步记录 gravity_dir。
-## 期望:相邻夹角 ≤0.5°/步(旧面片=3.75° 台阶)、离下方角单调无回跳。
+## 修复计划7.0 · T1 验收:慢速过 FilletA(13.0 起 R15),逐物理步记录 gravity_dir。
+## 期望:相邻夹角 ≤0.5°/步(旧面片=台阶)、离下方角单调无回跳。
+## 13.0 迁移:弧 R1.5→15(弧面起点 z=1),起点退到平地 z=-6;速度 0.5→2.5(R15 上
+## 几何转率 2.5/15.5/60=0.15°/步,仍远低于 0.5° 验收线;0.5 m/s 走完 23.5m 弧要 47s)。
 ## 用法: <Godot> --headless --path . -s test/_trace_arc.gd
 
 var ball
@@ -16,20 +18,20 @@ func _initialize() -> void:
 
 func _run() -> void:
 	# 落在 FilletA 前的西地面,朝墙A(世界 +Z)
-	ball.global_position = Vector3(-14, 0.6, 13.0)
+	ball.global_position = Vector3(-14, 0.6, -6.0)
 	ball.linear_velocity = Vector3.ZERO
 	ball.gravity_dir = Vector3.DOWN
 	ball.heading = Vector3(0, 0, 1)
 	ball.clear_surface_state()
 	await _steps(40)   # 落稳
 
-	var speed := 0.5
+	var speed := 2.5
 	var prev: Vector3 = ball.gravity_dir
 	var adj: Array = []              # 相邻步 gravity_dir 夹角(度)
 	var from_down: Array = []        # 每步 离"下"角(度),验单调
 	var big_jumps: Array = []        # >1° 的跳变(定位是入弧/出弧/弧中)
 	var t0 := Engine.get_physics_frames()
-	while (Engine.get_physics_frames() - t0) < 60 * 25:
+	while (Engine.get_physics_frames() - t0) < 60 * 40:
 		# 沿当前切平面朝 +Z 匀速进给(climbing 时 +Z 自然变成"沿墙上"),法向分量自由
 		var up: Vector3 = -ball.gravity_dir
 		var tang: Vector3 = Vector3(0, 0, 1)

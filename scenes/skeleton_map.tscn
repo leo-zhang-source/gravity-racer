@@ -1,0 +1,133 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/skeleton_wave.gd" id="1_mavf3"]
+[ext_resource type="Script" path="res://scripts/ball.gd" id="2_xe7lo"]
+[ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_im3s2"]
+[ext_resource type="Script" path="res://scripts/hud.gd" id="4_0cbe0"]
+
+[sub_resource type="Environment" id="Environment_015rl"]
+background_mode = 1
+background_color = Color(0.0627451, 0.078431375, 0.10980392, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.46, 0.49, 0.56, 1)
+ambient_light_energy = 0.9
+fog_enabled = true
+fog_light_color = Color(0.0627451, 0.078431375, 0.10980392, 1)
+fog_density = 0.00012
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_4xsxj"]
+height = 20.0
+radius = 9100.0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hvyrw"]
+albedo_color = Color(0.101960786, 0.1254902, 0.17254902, 1)
+roughness = 0.95
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_7epyc"]
+top_radius = 9100.0
+bottom_radius = 9100.0
+height = 20.0
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_3xraj"]
+friction = 0.125
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_d5d20"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qrpj3"]
+albedo_color = Color(0.82, 0.25, 0.22, 1)
+roughness = 0.9
+
+[sub_resource type="SphereMesh" id="SphereMesh_sp12e"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tmgec"]
+albedo_color = Color(0.95, 0.95, 0.92, 1)
+roughness = 0.9
+
+[sub_resource type="SphereMesh" id="SphereMesh_ecdf1"]
+radius = 0.12
+height = 0.24
+
+[node name="SkeletonMap" type="Node3D" unique_id=1103866749]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=615428432]
+environment = SubResource("Environment_015rl")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1515268108]
+transform = Transform3D(0.66436386, -0.59718144, 0.44943854, 0, 0.6013285, 0.7990019, -0.74740934, -0.53082794, 0.39950094, 0, 0, 0)
+light_color = Color(1, 0.9490196, 0.8745098, 1)
+shadow_enabled = true
+directional_shadow_max_distance = 20000.0
+
+[node name="Ground" type="StaticBody3D" parent="." unique_id=811989565]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -2460, 0)
+
+[node name="Collision" type="CollisionShape3D" parent="Ground" unique_id=1977096055]
+shape = SubResource("CylinderShape3D_4xsxj")
+
+[node name="Mesh" type="MeshInstance3D" parent="Ground" unique_id=1932497599]
+material_override = SubResource("StandardMaterial3D_hvyrw")
+mesh = SubResource("CylinderMesh_7epyc")
+
+[node name="Skeleton" type="Node3D" parent="." unique_id=941903815]
+script = ExtResource("1_mavf3")
+curl_scale = 0.75
+model_scale = 10.0
+ball_path = NodePath("../Ball")
+freq_hz = 0.038
+bob_m = 140.0
+
+[node name="Ball" type="RigidBody3D" parent="." unique_id=244424033]
+collision_layer = 2
+physics_material_override = SubResource("PhysicsMaterial_3xraj")
+gravity_scale = 0.0
+can_sleep = false
+continuous_cd = true
+contact_monitor = true
+max_contacts_reported = 8
+script = ExtResource("2_xe7lo")
+heading = Vector3(0, 0, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Ball" unique_id=454747421]
+shape = SubResource("SphereShape3D_d5d20")
+
+[node name="Mesh" type="MeshInstance3D" parent="Ball" unique_id=214870365]
+material_override = SubResource("StandardMaterial3D_qrpj3")
+mesh = SubResource("SphereMesh_sp12e")
+
+[node name="Dot0" type="MeshInstance3D" parent="Ball" unique_id=1665361443]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 0, 0)
+material_override = SubResource("StandardMaterial3D_tmgec")
+mesh = SubResource("SphereMesh_ecdf1")
+
+[node name="Dot1" type="MeshInstance3D" parent="Ball" unique_id=1803855102]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 0)
+material_override = SubResource("StandardMaterial3D_tmgec")
+mesh = SubResource("SphereMesh_ecdf1")
+
+[node name="Dot2" type="MeshInstance3D" parent="Ball" unique_id=1337252619]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.44)
+material_override = SubResource("StandardMaterial3D_tmgec")
+mesh = SubResource("SphereMesh_ecdf1")
+
+[node name="CameraRig" type="Node3D" parent="." unique_id=944446338]
+script = ExtResource("3_im3s2")
+ball_path = NodePath("../Ball")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig" unique_id=1517833522]
+current = true
+far = 30000.0
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1678400711]
+script = ExtResource("4_0cbe0")
+ball_path = NodePath("../Ball")
+
+[node name="Label" type="Label" parent="HUD" unique_id=1853865626]
+offset_left = 14.0
+offset_top = 10.0
+offset_right = 14.0
+offset_bottom = 10.0
+theme_override_font_sizes/font_size = 20
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.65)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2

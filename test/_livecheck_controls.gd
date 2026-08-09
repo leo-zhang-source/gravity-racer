@@ -27,7 +27,7 @@ func _run() -> void:
 	ball.gravity_dir = Vector3.DOWN
 	ball.heading = Vector3(1, 0, 0)
 	ball.clear_surface_state()
-	cam_rig._fwd = Vector3(0.7, 0, -0.7)
+	cam_rig.set_view_dir(Vector3(0.7, 0, -0.7))
 	await _wait(0.3, false)
 
 	# 段1:平地 W 前进 + 中途转视角(轨道相机),看球跟相机方向走
@@ -36,19 +36,23 @@ func _run() -> void:
 	cam_rig._mouse_delta += Vector2(700, 0)    # 向右大幅转视角
 	await _wait(0.8, true)
 	Input.action_release("move_forward")
-	# 段2:俯仰扫动(T2)——抬头看再低头俯看,球大小应恒定、无拉近/卡死
-	for k in 18:
-		cam_rig._mouse_delta += Vector2(0, 22)   # 抬头(pitch→min)
-		await _wait(0.033, true)
-	for k in 30:
-		cam_rig._mouse_delta += Vector2(0, -22)  # 低头俯看(pitch→max)
-		await _wait(0.033, true)
+	# 段2:俯仰扫动(12.0 后无钳制:此扫幅真过极点,视觉上应连续翻转、无单帧跳变/翻滚;
+	# 过极点积累的滚转随后被回正弹簧扶平)。逐帧喂增量、每 3 帧截 1 帧(旧写法 0.033s 的
+	# _wait 撞不上 6 帧采样步长,段2 实际 0 帧记录——12.0 修复)
+	for k in 96:
+		cam_rig._mouse_delta += Vector2(0, 22 if k < 36 else -22)   # 下扫 174° 过底,再上扫 290° 过顶
+		await physics_frame
+		if k % 3 == 0:
+			await process_frame
+			root.get_texture().get_image().save_png("%s/f%03d.png" % [OUT_DIR, frame_idx])
+			frame_idx += 1
+	await _wait(1.5, true)   # 松手:回正弹簧扶平地平线(录下收敛过程)
 	# 段3:斜撞墙B翻面(T3方向 + 相机up平滑跟随)
 	ball.global_position = Vector3(15, 1, -9)
 	ball.linear_velocity = Vector3.ZERO
 	ball.gravity_dir = Vector3.DOWN
 	ball.clear_surface_state()
-	cam_rig._fwd = Vector3(0.95, 0, 0.3)       # 斜朝墙B(+x 偏北)
+	cam_rig.set_view_dir(Vector3(0.95, 0, 0.3))   # 斜朝墙B(+x 偏北)
 	await _wait(0.2, false)
 	Input.action_press("move_forward")
 	await _wait(2.4, true)                       # 冲墙B、翻面上墙

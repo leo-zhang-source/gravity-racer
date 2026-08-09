@@ -10,7 +10,10 @@ extends CSGPolygon3D
 		radius = maxf(v, 0.05)
 		_rebuild()
 
-@export var segments := 24:
+## 修复计划8.0:24→96。弦-圆垂距 ∝ R/segments²,24 片时 R3.0 弧的弦节点会让 16 m/s 的球
+## 规律性微脱离(实测兜底恒6次/趟),0.8g 内的接触吸附按不住几何性的坑;96 片垂距÷16,
+## A段 12.5 即可全程贴地(7.0 计划授权的退路,碰撞面数仍是小数目,三块弧共 ~600 tri)。
+@export var segments := 96:
 	set(v):
 		segments = clampi(v, 4, 96)
 		_rebuild()

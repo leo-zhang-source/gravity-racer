@@ -43,18 +43,40 @@ func _add_geometry(root: Node3D) -> void:
 
 	# 地板压暗(0.72→~0.5):亮背景/雾(0.68)下,近处地面要暗才有对比、清晰;远处被亮雾
 	# 推回背景色而融入——近暗远亮的纵深(修复计划4.0 T4,codex 指出原来偏白偏平)
+	# 13.0 任务4:凹角过渡弧 1.5/3.0 → 15/30 两档("角度平缓"适用凹角:80m/s 全速过弯
+	# 向心 v²/r 从 ~4300 压到 ≤430 m/s²)。连带:墙体加高(弧要贴墙 15/30m)、东场加宽
+	# (R30 弧沿 x 吃 30m 地面);终速 90 → 统一单元 U 94.5→112.5m,场地放大后仍在单元内。
 	_box(geo, "FloorWest", Vector3(28, 2, 34), Vector3(-10, -1, 1), Color(0.50, 0.52, 0.55))
-	_box(geo, "FloorEast", Vector3(10, 2, 34), Vector3(19, -1, 1), Color(0.47, 0.49, 0.52))
-	_box(geo, "WallA", Vector3(20, 10, 2), Vector3(-14, 5, 17), Color(0.55, 0.62, 0.78))
-	_box(geo, "WallB", Vector3(2, 10, 14), Vector3(23, 5, -9), Color(0.52, 0.72, 0.70))
+	_box(geo, "FloorEast", Vector3(36, 2, 34), Vector3(32, -1, 1), Color(0.47, 0.49, 0.52))
+	_box(geo, "WallA", Vector3(20, 22, 2), Vector3(-14, 11, 17), Color(0.55, 0.62, 0.78))
+	_box(geo, "WallB", Vector3(2, 38, 14), Vector3(49, 19, -9), Color(0.52, 0.72, 0.70))
 	_box(geo, "StepDeck", Vector3(8, 2, 8), Vector3(19, 1, 10), Color(0.60, 0.74, 0.55))
+
+	# 改进计划9.0 任务4:全圆角横梁(变更4前哨)——横跨沟壑 x∈[4,14],顶面与地板齐平,
+	# 下方即沟壑虚空:可绕梁 360° 卷行(顶→侧→底悬挂),低速吸着卷、高速离心挣脱。
+	var beam := CSGPolygon3D.new()
+	beam.name = "RoundedBeam"
+	beam.set_script(load("res://scripts/rounded_beam.gd"))
+	beam.set("beam_width", 3.0)
+	beam.set("beam_height", 2.0)
+	beam.set("corner_radius", 1.0)
+	beam.set("arc_segments", 24)
+	beam.depth = 10.0
+	beam.smooth_faces = true
+	beam.use_collision = true
+	beam.collision_layer = 1
+	beam.material = _mat(Color(0.66, 0.55, 0.78))
+	# 基:local x→世界+Z、y→+Y、z→−X ⇒ MODE_DEPTH(−Z)挤出=世界+X,origin 为跨度西端
+	beam.transform = Transform3D(
+		Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)), Vector3(4, -1, -10))
+	geo.add_child(beam)
 
 	var orange := Color(0.85, 0.60, 0.35)
 	# 过渡弧本地约定:+X=离墙方向,+Y=上;⚠️ CSGPolygon3D MODE_DEPTH 沿本地 −Z 挤出
 	# (Godot 4.6 实测,烘焙顶点 z∈[−depth,0]),origin 参数给"跨度起点",_fillet 内
 	# 会沿 +Z 轴平移 depth 补偿。预期跨度:A x∈[-24,-4]、B z∈[-16,-2]、Step x∈[15,23]
-	_fillet(geo, "FilletA", 1.5, 20.0, Vector3(0, 0, -1), Vector3(-24, 0, 16), orange)
-	_fillet(geo, "FilletB", 3.0, 14.0, Vector3(-1, 0, 0), Vector3(22, 0, -2), orange)
+	_fillet(geo, "FilletA", 15.0, 20.0, Vector3(0, 0, -1), Vector3(-24, 0, 16), orange)
+	_fillet(geo, "FilletB", 30.0, 14.0, Vector3(-1, 0, 0), Vector3(48, 0, -2), orange)
 	_fillet(geo, "FilletStep", 0.75, 8.0, Vector3(0, 0, -1), Vector3(15, 0, 6), orange)
 
 func _box(parent: Node3D, name: String, size: Vector3, pos: Vector3, color: Color) -> void:
@@ -73,7 +95,7 @@ func _fillet(parent: Node3D, name: String, radius: float, depth: float,
 	f.name = name
 	f.set_script(load("res://scripts/fillet_arc.gd"))
 	f.set("radius", radius)
-	f.set("segments", 24)
+	f.set("segments", 96)   # 8.0:24→96,消 R3 弧弦节点微脱离(见 fillet_arc.gd 注释)
 	f.depth = depth
 	f.use_collision = true
 	f.collision_layer = 1
@@ -100,8 +122,12 @@ func _add_ball(root: Node3D) -> void:
 	ball.can_sleep = false                   # 睡眠会停掉 _integrate_forces,禁
 	ball.continuous_cd = true
 	var pm := PhysicsMaterial.new()
-	pm.friction = 0.25   # 低摩擦:驱动/刹车/抓地全是显式力,摩擦只管滚动视觉;
-	pm.bounce = 0.0      # 高了会在过弧的大法向力下狠拖切向速度
+	# 低摩擦:驱动/刹车/抓地全是显式力,摩擦只管滚动视觉(高了会在过弧大法向力下狠拖切向速度)。
+	# 修复计划8.0 μ补偿:A段吸附使正压 g→g+a_mag,若 μ 不动,μN 跨过滑/滚阈值、平地加速被改
+	# ≈10%(验收实测)。保持摩擦力不变:μ = 0.25×g/(g+mag_contact_accel) = 0.25×25/37.5 ≈ 0.167。
+	# ⚠️ 若改 mag_contact_accel,此值须按公式同步重算。(A 试过 20:放大入弧弹开且无体感收益,回 12.5。)
+	pm.friction = 0.125
+	pm.bounce = 0.0
 	ball.physics_material_override = pm
 
 	var cs := CollisionShape3D.new()

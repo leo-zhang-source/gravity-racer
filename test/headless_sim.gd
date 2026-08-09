@@ -93,7 +93,7 @@ func _sample_framing() -> void:
 func _phase_roam() -> void:
 	await _place(Vector3(-12, 1, -2), Vector3(1, 0, 0))
 	var w0: int = ball.wrap_count
-	ball.auto_throttle = 0.6   # 圆半径≈5m,圈住在西地面中部,离沟壑/边缘都 ≥4m
+	ball.auto_throttle = 0.18  # 圆半径≈5m(13.0 accel 30→100:等效推力 0.6×30≈0.18×100,维持原圆)
 	ball.auto_steer = 1.0
 	var ground_ok := 0
 	var total := 0
@@ -116,7 +116,8 @@ func _phase_roam() -> void:
 	_check("绕圈:全程贴地 ≥95%", ground_ok >= int(total * 0.95))
 	_check("绕圈:确实在移动绕圈(轨迹范围 ≥6m,防原地不动假绿)",
 		_roam_max.x - _roam_min.x > 6.0 and _roam_max.z - _roam_min.z > 6.0)
-	_check("绕圈:wrap_center 在场地中心附近", ball.wrap_center.distance_to(Vector3(0, 4, 1)) < 2.0)
+	# 13.0 场地拓宽(东场至 x50、墙加高 22/38)→ 场地中心 (0,4,1)→(13,18,1)
+	_check("绕圈:wrap_center 在场地中心附近", ball.wrap_center.distance_to(Vector3(13, 18, 1)) < 2.0)
 
 # ―― 场景 1:平地加速 ――
 func _phase_flat() -> void:
@@ -198,9 +199,11 @@ func _phase_flip_wall_a() -> void:
 	# 多次回环,只能靠 空中操控(玩家) 或 AFK 救援(兜底)带回。设计已决"不处理"的已知长飞。
 	# ⚠️ 修复计划7.0:弧解析法线消除了 24 面片台阶对切向速度的人为损耗(过渡输运更干净),球上墙
 	# 更快、出顶更快,叠加 6.0 变宽的水平空柱,此 AFK 长飞的落回时长变得又长又混沌(实测同样上墙
-	# 时速 23.9,落回时长 13s~>30s,对出顶矢量极敏感)。故不再断言固定时限(混沌会假红),改断言
-	# "救援兜底确实介入"(设计不变量:AFK 不会静默卡死);落回时长仅记录。玩家有空中操控,此长飞
-	# 仅影响纯 AFK,可玩性留 T4 定夺。
+	# 时速 23.9,落回时长 13s~>30s,对出顶矢量极敏感)。故不再断言固定时限(混沌会假红);落回
+	# 时长仅记录。玩家有空中操控,此长飞仅影响纯 AFK,可玩性留 T4 定夺。
+	# ⚠️ 混沌的另一翼(9.0 全向脚下吸后实测):部分出顶矢量 ~6s 就自行落回(<rescue_after=7s,
+	# 救援没机会介入)——"自己落回"同样是健康结局,只断言"救援介入"会把它误判失败。
+	# 设计不变量收敛为:落回 OR 救援介入(=纯 AFK 不静默卡死),二者满足其一即过。
 	var back := -1.0
 	var rescue_seen := false
 	var t1 := Engine.get_physics_frames()
@@ -214,7 +217,8 @@ func _phase_flip_wall_a() -> void:
 	_measure("顶棱飞出:落回 %s,回环 +%d,救援介入=%s,末位置 %s,末重力 %s"
 		% ["%.1fs" % back if back >= 0.0 else ">45s(纯AFK混沌长飞)", ball.wrap_count - w0,
 		rescue_seen, str(ball.global_position.snappedf(0.1)), str(ball.gravity_dir.snappedf(0.01))])
-	_check("顶棱飞出:AFK 救援兜底介入(不变量:纯AFK不静默卡死;玩家可空中操控自救)", rescue_seen)
+	_check("顶棱飞出:落回或AFK救援介入(不变量:纯AFK不静默卡死;玩家可空中操控自救)",
+		back >= 0.0 or rescue_seen)
 
 # ―― 场景 2b:缓弧翻面对比(墙B,R3.0;东地面起步,短助跑) ――
 func _phase_flip_wall_b() -> void:
@@ -245,7 +249,12 @@ func _phase_gully() -> void:
 		% [back, ball.last_fall_time, ball.wrap_count - w0,
 		str(ball.global_position.snappedf(0.1)), str(ball.gravity_dir.snappedf(0.01))])
 	_check("沟壑:15s 内回到可行驶面", back >= 0.0)
-	_check("沟壑:确实穿过了循环空间(回环≥1)", ball.wrap_count - w0 >= 1)
+	# 13.0 连带:B 射程 12m ≥ 沟半宽 5m ⇒ 坠沟必被沟壁吸挂(9.0 目标行为的强化),
+	# "沟壑=电梯"(穿循环空间)在现参数下不再可达——壁挂也判合法,原电梯判据留档注释。
+	# 若 xizhe 要保电梯玩法:沟加宽 >2×射程+球径(≈25m+)或沟壁对 B 场豁免(任务5 缝隙豁免思路)。
+	var wall_caught: bool = ball.grounded and ball.gravity_dir.dot(Vector3.DOWN) < 0.9
+	_check("沟壑:穿循环空间(回环≥1)或被沟壁吸挂(13.0 壁挂通道)",
+		ball.wrap_count - w0 >= 1 or wall_caught)
 
 # ―― 场景 4:南侧开放边缘驶出 ――
 # 回环缝隙仅 0.3m:出界→回绕→被对侧几何接住可在 1 个物理步内完成,
@@ -274,7 +283,9 @@ func _phase_south_edge() -> void:
 func _phase_step() -> void:
 	# 5a 上台:全油门撞小弧(半油门在 45° 处切向重力分量 > 驱动力,会挂在弧上)
 	await _place(Vector3(19, 1, -2), Vector3(0, 0, 1))
-	ball.auto_throttle = 1.0
+	# 13.0 accel 30→100:全油会以 ~40m/s 撞弧、~37m/s 射出台顶(冻结的水平重力永不下落,
+	# 7.0 顶棱混沌被速度域放大);0.3=旧全油等效推力 30 m/s²,保"上台"原语工况
+	ball.auto_throttle = 0.3
 	var flipped := false
 	var t0 := Engine.get_physics_frames()
 	while _since(t0) < 3.0:
@@ -347,7 +358,9 @@ func _servo_roll(pos: Vector3, head: Vector3, spd: float) -> String:
 		# 仍在原顶面(重力向下)时维持水平匀速进给,垂直分量自由
 		if ball.grounded and ball.gravity_dir.dot(Vector3.DOWN) > 0.9:
 			ball.linear_velocity = head * spd + Vector3(0, ball.linear_velocity.y, 0)
-		if not ball.grounded and ball.airborne_time > 0.3:
+		if not ball.grounded and ball.airborne_time > 0.2:
+			# 9.0 全向后:0.2s 仍在冻结窗(0.3s)内=飞出判定净区;且脚下吸(B=40)使 2m
+			# 跌落 ~0.27s 就落地,阈值须早于落地,否则慢滚判 timeout 假红
 			return "fall"
 		if absf(ball.gravity_dir.y) < 0.5:
 			return "climb"
@@ -358,8 +371,9 @@ func _servo_roll(pos: Vector3, head: Vector3, spd: float) -> String:
 #   (a) AFK(无输入)从空柱正上方垂直坠落,≤rescue_after+若干秒内被救回可行驶面;
 #   (b) 全程有输入时,救援力绝不介入(rescue_active 恒 false)。
 func _phase_void_column() -> void:
-	var half_x: float = ball.wrap_half.x    # 单元半宽(场地半宽 24 + 边距)
-	var col_x: float = (24.0 + half_x) * 0.5   # 场地右缘(24)与单元缘之间的缝隙中点
+	var half_x: float = ball.wrap_half.x    # 单元半宽(统一 U/2)
+	# 13.0:东场拓至 x50、中心移 13——缝隙=场地右缘(50)到单元右缘(center+half)之间
+	var col_x: float = (50.0 + ball.wrap_center.x + half_x) * 0.5
 	# (a) AFK 坠落:放到缝隙正上方,零输入,应触发救援并最终落回
 	await _place(Vector3(col_x, 40.0, 0.0), Vector3(0, 0, 1))
 	ball.linear_velocity = Vector3.ZERO

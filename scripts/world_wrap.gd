@@ -92,10 +92,19 @@ func _fall_time(h: float, g: float, term: float) -> float:
 		return sqrt(2.0 * h / g)
 	return t_term + (h - h_term) / term
 
-## 从 CSG 节点定义解析包围盒(确定性,不等烘焙);未知类型回退 get_aabb()
+## 从节点定义解析包围盒(确定性,不等烘焙);未知类型回退 get_aabb()。
+## 改进计划10.0·任务2:生成器件(节点组 "rounded_geo",RoundedBox 等)AABB 从 size 参数直算——
+## world_wrap 原本只认 CSGShape3D,生成器件不扩这里回环单元直接失效(规则0点名的隐形雷)。
 func _merged_aabb(geo: Node3D) -> AABB:
 	var result := AABB()
 	var first := true
+	for node in get_tree().get_nodes_in_group("rounded_geo"):
+		if not geo.is_ancestor_of(node):
+			continue
+		var sz: Vector3 = node.size
+		var b: AABB = (node as Node3D).global_transform * AABB(-sz * 0.5, sz)
+		result = b if first else result.merge(b)
+		first = false
 	for node in geo.find_children("*", "CSGShape3D", true, false):
 		var local: AABB
 		if node is CSGBox3D:
@@ -181,8 +190,9 @@ func _copy_cells() -> Array:
 				cells.append(Vector3(a, b, s))   # ±Z 板
 	return cells
 
-## 把 Geometry 下所有 CSG 烘焙的静态 mesh 合并成一份 ArrayMesh(相对 geo 局部坐标),
-## 顶点色 = 各 CSG 的 material.albedo_color(让副本与本体逐面同色)
+## 把 Geometry 下所有几何(CSG 烘焙 + 生成器件)合并成一份 ArrayMesh(相对 geo 局部坐标),
+## 顶点色 = 各件材质 albedo(让副本与本体逐面同色)。
+## 改进计划10.0·任务2:生成器件(组 "rounded_geo")mesh 直接并入烘焙——不扩这里副本缺件。
 func _bake_combined_mesh(geo: Node3D) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -196,24 +206,38 @@ func _bake_combined_mesh(geo: Node3D) -> ArrayMesh:
 		var csg_mat = (csg as CSGShape3D).material
 		if csg_mat is StandardMaterial3D:
 			col = (csg_mat as StandardMaterial3D).albedo_color
-		var xform := geo_inv * (csg as Node3D).global_transform
-		for s in baked.get_surface_count():
-			var arr := baked.surface_get_arrays(s)
-			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var norms = arr[Mesh.ARRAY_NORMAL]   # 可能为 null(弱类型判空)
-			var idx = arr[Mesh.ARRAY_INDEX]      # 可能为 null
-			var has_n: bool = norms != null and norms.size() == verts.size()
-			if idx != null and idx.size() > 0:
-				for ii in idx:
-					st.set_color(col)
-					if has_n:
-						st.set_normal((xform.basis * norms[ii]).normalized())
-					st.add_vertex(xform * verts[ii])
-			else:
-				for vi in verts.size():
-					st.set_color(col)
-					if has_n:
-						st.set_normal((xform.basis * norms[vi]).normalized())
-					st.add_vertex(xform * verts[vi])
-		any = true
+		if _append_surfaces(st, baked, geo_inv * (csg as Node3D).global_transform, col):
+			any = true
+	for node in get_tree().get_nodes_in_group("rounded_geo"):
+		if not geo.is_ancestor_of(node):
+			continue
+		var mi := (node as Node3D).get_node_or_null("Mesh") as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		if _append_surfaces(st, mi.mesh, geo_inv * (node as Node3D).global_transform, node.albedo):
+			any = true
 	return st.commit() if any else null
+
+## 追加一份 mesh 的全部表面(带变换与顶点色)——CSG 与生成器件共用
+func _append_surfaces(st: SurfaceTool, mesh: Mesh, xform: Transform3D, col: Color) -> bool:
+	var did := false
+	for s in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(s)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms = arr[Mesh.ARRAY_NORMAL]   # 可能为 null(弱类型判空)
+		var idx = arr[Mesh.ARRAY_INDEX]      # 可能为 null
+		var has_n: bool = norms != null and norms.size() == verts.size()
+		if idx != null and idx.size() > 0:
+			for ii in idx:
+				st.set_color(col)
+				if has_n:
+					st.set_normal((xform.basis * norms[ii]).normalized())
+				st.add_vertex(xform * verts[ii])
+		else:
+			for vi in verts.size():
+				st.set_color(col)
+				if has_n:
+					st.set_normal((xform.basis * norms[vi]).normalized())
+				st.add_vertex(xform * verts[vi])
+		did = true
+	return did

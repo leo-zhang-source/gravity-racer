@@ -29,7 +29,8 @@ func _initialize() -> void:
 	# 三轴统一 U
 	ok = _check(ok, absf(us.x - us.y) < 1.0 and absf(us.x - us.z) < 1.0,
 		"三轴单元统一(±1m): %.1f/%.1f/%.1f" % [us.x, us.y, us.z])
-	ok = _check(ok, absf(U - 94.5) < 1.0, "U ≈ 94.5m(target_fall_time=3.0 反推)")
+	# 13.0:terminal_speed 45→90 → 3.0s 坠落全程加速段,U = ½·25·3² = 112.5(94.5 为旧终速值)
+	ok = _check(ok, absf(U - 112.5) < 1.0, "U ≈ 112.5m(target_fall_time=3.0 + terminal 90 反推)")
 	# 副本数
 	ok = _check(ok, copies.size() == 178, "副本数 == 178")
 
